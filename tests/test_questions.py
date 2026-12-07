@@ -511,7 +511,7 @@ def test_the_asking_agent_shows_it_is_waiting(
     assert any(
         asker.name in line and "waiting for you" in line.lower() for line in lines
     )
-    footer = lines[-1]
+    footer = lines[-2]  # the prompt row, above the status line
     assert "esc to quit" not in footer
     assert "Message" not in footer
 

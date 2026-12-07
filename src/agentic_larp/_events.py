@@ -134,6 +134,17 @@ class QuestionAnswered(Event):
     option: Option
 
 
+@dataclass(frozen=True, slots=True)
+class AgentLaidOff(Event):
+    """An agent was laid off because the swarm went over budget.
+
+    Attributes:
+        agent: The agent, already stopped, with its severance note logged.
+    """
+
+    agent: AgentView
+
+
 class EventBus:
     """Delivers events to the handlers subscribed to their type."""
 

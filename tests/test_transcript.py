@@ -485,7 +485,7 @@ def test_a_panel_marks_failed_tool_calls_red_and_the_rest_green() -> None:
     console = Console(
         width=70, height=200, force_terminal=True, color_system="truecolor"
     )
-    sim, _ = run_sim(SwarmSettings(agents=2, interns=0, log_length=60), 40, seed=3)
+    sim, _ = run_sim(SwarmSettings(agents=2, interns=0, log_length=60), 40, seed=11)
     wall = Wall(sim, console)
     seen = {"red": 0, "green": 0}
     for agent in sim.agents:

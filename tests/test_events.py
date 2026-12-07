@@ -293,6 +293,10 @@ STABLE_AGENT_FIELDS = {
     "log",
     "last_active",
     "scenario_key",
+    "context_left",
+    "is_compacting",
+    "permission",
+    "is_laid_off",
 }
 
 

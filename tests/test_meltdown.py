@@ -11,7 +11,7 @@ from rich.text import Text
 import agentic_larp
 import agentic_larp.apps
 from agentic_larp import InvalidValueError, LarpError
-from agentic_larp.apps import AppContext, app_registry
+from agentic_larp.apps import AppContext, app_registry, discover_apps
 from agentic_larp.meltdown import (
     BLUE_SCREEN,
     DEATHS,
@@ -46,6 +46,8 @@ SUCCESS_GOODBYES = {
     "thoughtleader": "thank your barista",
     "clipfarm": "full episode got",
     "matchmaker": "ordered the same dessert",
+    "leaderboard": "scored 104% on every benchmark",
+    "servicemesh": "400 services serving 1 user",
 }
 # A word each app shows on screen while it runs, and one it shows when it breaks.
 SIGNATURES = {
@@ -56,6 +58,8 @@ SIGNATURES = {
     "thoughtleader": ("impressions", "authenticity"),
     "clipfarm": ("clips", "that's crazy bro"),
     "matchmaker": ("expires in", "reassigned"),
+    "leaderboard": ("benchmark", "contaminated"),
+    "servicemesh": ("services", "cascading failure"),
 }
 FRAME = ["hello world", "  agents  ", "", "ship it"]
 
@@ -313,6 +317,10 @@ def run_app(
     )
     app_registry()[name](context)
     return output(console)
+
+
+def test_every_builtin_app_is_held_to_the_meltdown_contract() -> None:
+    assert set(SUCCESS_GOODBYES) == set(discover_apps())
 
 
 @pytest.mark.parametrize("name", sorted(SUCCESS_GOODBYES))

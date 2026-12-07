@@ -15,8 +15,8 @@ from rich.text import Text
 
 from agentic_larp._draw import ACCENT, BORDER, PANEL_MIN_HEIGHT, AgentBody, spinner
 from agentic_larp._errors import LarpError
+from agentic_larp._format import format_duration, format_tokens
 from agentic_larp._plugins import load_registry
-from agentic_larp._sim import format_duration, format_tokens
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -24,13 +24,15 @@ if TYPE_CHECKING:
     from agentic_larp._sim import AgentView
     from agentic_larp._wall import Wall
 
-REGIONS = ("header", "swarm", "question", "footer", "panel")
+REGIONS = ("header", "swarm", "question", "manager", "footer", "panel")
 WIDGET_ENTRY_POINT_GROUP = "agentic_larp.widgets"
 HEADER_HEIGHT = 4
-FOOTER_HEIGHT = 1
+FOOTER_HEIGHT = 2
 TILE_WIDTH = 15
 _TALL_TERMINAL = 34
 _LAUNCH_LINE_SECONDS = 0.45
+MANAGER_ROWS = 4
+_PING_STYLES = ("#c9d1d9", "yellow", "bold #e8875b", "bold red")
 
 
 @runtime_checkable
@@ -160,7 +162,9 @@ class AgentPanel:
         """
         sim = self.wall.sim
         asked = sim.open_question
-        if agent.is_done:
+        if agent.is_laid_off:
+            icon, color, verb = "✗", "grey50", "Laid off"
+        elif agent.is_done:
             icon, color, verb = "✓", "green", "Done"
         elif asked is not None and asked[0] is agent:
             icon, color, verb = "●", ACCENT, "Waiting for you"
@@ -168,16 +172,33 @@ class AgentPanel:
             icon = spinner(sim.now, zlib.crc32(agent.name.encode()) % 7 / 10)
             color = ACCENT
             verb = "Committing…" if agent.finish_at is not None else f"{agent.verb}…"
+            if agent.is_compacting:
+                verb = "Compacting conversation…"
+            if agent.permission is not None:
+                verb = "Waiting for permission"
         title = Text.assemble(
             (f" {icon} ", f"bold {color}"),
             (agent.name, "bold"),
             (f" · {agent.area} ", "dim"),
             (f"· {agent.todos_done}/{len(agent.todos)} ", "dim"),
         )
-        if asked is not None and asked[0] is agent:
+        if agent.is_laid_off:
+            title.append("· laid off ", style="italic grey50")
+        elif asked is not None and asked[0] is agent:
             title.append("· Waiting for you ", style=f"italic {ACCENT}")
+        elif agent.permission is not None and not agent.is_done and not sim.is_manager:
+            title.append("· Waiting for permission ", style=f"italic {ACCENT}")
         stats = f" {format_duration(sim.elapsed(agent))} · ↓ {format_tokens(agent.tokens)} · "
-        subtitle = Text.assemble((stats, "dim"), (verb, f"italic {color}"), " ")
+        if sim.is_manager and agent.permission is not None and not agent.is_done:
+            # the narrow panel cuts the end off, so lead with what matters
+            stats = f" {format_duration(sim.elapsed(agent))} · ↓ {format_tokens(agent.tokens)}"
+            subtitle = Text.assemble(
+                (" ", ""),
+                (f"{verb}…", f"italic {color}"),
+                (f" · {stats.strip()} ", "dim"),
+            )
+        else:
+            subtitle = Text.assemble((stats, "dim"), (verb, f"italic {color}"), " ")
         return Panel(
             AgentBody(agent),
             title=title,
@@ -185,7 +206,10 @@ class AgentPanel:
             subtitle=subtitle,
             subtitle_align="left",
             box=box.ROUNDED,
-            border_style="green" if agent.is_done else BORDER,
+            border_style=(
+                "grey37" if agent.is_laid_off else "green" if agent.is_done else BORDER
+            ),
+            style="dim" if agent.is_laid_off else "none",
             padding=(0, 1),
         )
 
@@ -342,6 +366,54 @@ class QuestionWidget:
         return self._box()
 
 
+class ManagerWidget:
+    """Your manager's pings, numbered; takes no space outside manager mode."""
+
+    def __init__(self, wall: Wall) -> None:
+        self.wall = wall
+
+    def height(self, width: int, available: int) -> int:  # noqa: ARG002 - fits its cell
+        """Return the rows wanted.
+
+        Args:
+            width: Console width.
+            available: Rows left.
+
+        Returns:
+            Zero outside manager mode; otherwise a labelled rule and a row
+            per ping (at most four), or one row of silence, cut to fit
+            ``available``.
+        """
+        sim = self.wall.sim
+        if not sim.is_manager:
+            return 0
+        return min(available, 1 + max(1, min(len(sim.pings), MANAGER_ROWS)))
+
+    def render(self, width: int) -> RenderableType:  # noqa: ARG002 - fits its cell
+        """Build the manager's messages.
+
+        Args:
+            width: Console width.
+
+        Returns:
+            A labelled rule over one numbered line per ping.
+        """
+        sim = self.wall.sim
+        label = Text(" manager ", style="dim")
+        lines: list[Text] = []
+        for number, ping in enumerate(sim.pings[:MANAGER_ROWS], start=1):
+            style = _PING_STYLES[min(ping.level, len(_PING_STYLES) - 1)]
+            waited = format_duration(max(0.0, sim.now - ping.asked_at))
+            line = Text.assemble(
+                (f"{number}. ", "bold"), (ping.text, style), (f"  {waited}", "dim")
+            )
+            line.no_wrap, line.overflow = True, "ellipsis"
+            lines.append(line)
+        if not lines:
+            lines.append(Text("nothing from your manager. suspicious.", style="dim"))
+        return Group(Rule(label, style=BORDER, align="left"), *lines)
+
+
 class FooterWidget:
     """The prompt line with the run's totals."""
 
@@ -356,18 +428,18 @@ class FooterWidget:
             available: Rows left.
 
         Returns:
-            One.
+            Two: the prompt and the status line.
         """
         return FOOTER_HEIGHT
 
     def render(self, width: int) -> RenderableType:  # noqa: ARG002 - fits its cell
-        """Build the prompt line with the run's totals.
+        """Build the prompt line with the run's totals, then the status line.
 
         Args:
             width: Console width.
 
         Returns:
-            One line.
+            Two lines.
         """
         sim = self.wall.sim
         cursor = "█" if int(sim.now * 2) % 2 == 0 else " "
@@ -390,6 +462,8 @@ class FooterWidget:
             if not self.wall.buffer and self.wall.mode == "running":
                 prompt.append(f" Message {sim.orchestrator}…", style="dim")
             hint = "'ship it' to ship · esc to quit"
+            if sim.is_manager:
+                hint = f"1-3 answer prompts, 1-4 pings · {hint}"
             if self.wall.mode != "running":
                 hint = ""
         totals = f"{sim.running}/{len(sim.agents)} running · {sim.total_calls:,} calls"
@@ -400,7 +474,23 @@ class FooterWidget:
         grid.add_column(ratio=1, no_wrap=True)
         grid.add_column(no_wrap=True, justify="right")
         grid.add_row(prompt, right)
-        return grid
+        return Group(grid, self._status_line())
+
+    def _status_line(self) -> Text:
+        sim = self.wall.sim
+        agents = [agent for agent in sim.agents if not agent.is_done] or list(
+            sim.agents
+        )
+        left = math.floor(
+            sum(agent.context_left for agent in agents) / len(agents) * 100
+        )
+        line = Text(no_wrap=True, overflow="ellipsis")
+        line.append("◆ ", style=ACCENT)
+        line.append(sim.lead_model, style="bold")
+        line.append(f" · {left}% context left · ", style="dim")
+        line.append(f"${sim.cost:,.2f}", style="yellow")
+        line.append(f" · {format_duration(sim.run_time)}", style="dim")
+        return line
 
 
 def builtin_widgets() -> dict[str, Callable[[Wall], Widget | PanelWidget]]:
@@ -413,6 +503,7 @@ def builtin_widgets() -> dict[str, Callable[[Wall], Widget | PanelWidget]]:
         "header": HeaderWidget,
         "swarm": SwarmWidget,
         "question": QuestionWidget,
+        "manager": ManagerWidget,
         "footer": FooterWidget,
         "panel": AgentPanel,
     }

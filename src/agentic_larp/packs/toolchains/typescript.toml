@@ -3,6 +3,7 @@ key = "typescript"
 abstract = true
 
 [rules]
+format_hook_command = ["npx prettier --write #file#", "npx eslint --fix #file#"]
 build_command = [
   { text = "#command#", weight = 2 },
   "pnpm install",

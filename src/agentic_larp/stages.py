@@ -12,6 +12,7 @@ from agentic_larp._flow import (
     run_screen,
     stage_registry,
 )
+from agentic_larp._screensaver import run_screensaver
 from agentic_larp._stages import (
     AbandonStage,
     LaunchStage,
@@ -43,5 +44,6 @@ __all__ = [
     "WrapStage",
     "run_flow",
     "run_screen",
+    "run_screensaver",
     "stage_registry",
 ]

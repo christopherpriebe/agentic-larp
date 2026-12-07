@@ -1,12 +1,19 @@
 """Reshape parsed activity into the form Claude Code prints it."""
 
+import zlib
 from collections.abc import Iterable
 from dataclasses import replace
 
+from agentic_larp._format import format_duration, format_tokens
 from agentic_larp._log import LogLine
 
 _FAILURE_MARK = "✗ "
+_HOOK_PREFIX = "PostToolUse:"
 _PANIC_MARKERS = ("panicked", "error[E")
+_TOKENS_PER_USE = 2_800
+_TOKEN_SPREAD = 2_401
+_SECONDS_PER_USE = 3
+_SECOND_SPREAD = 6
 
 
 def _plural(count: int, noun: str) -> str:
@@ -21,7 +28,9 @@ def _is_failure(line: LogLine) -> bool:
     )
 
 
-def _summarize_edit(tool: LogLine, diffs: list[LogLine]) -> list[LogLine]:
+def _summarize_edit(
+    tool: LogLine, diffs: list[LogLine], hooks: list[LogLine]
+) -> list[LogLine]:
     old = new = diffs[0].number
     renumbered: list[LogLine] = []
     for line in diffs:
@@ -45,7 +54,7 @@ def _summarize_edit(tool: LogLine, diffs: list[LogLine]) -> list[LogLine]:
     summary = LogLine(
         "result", f"Updated {tool.text} with {' and '.join(parts)}", "dim"
     )
-    return [tool, summary, *renumbered]
+    return [tool, summary, *renumbered, *hooks]
 
 
 def _fail(tool: LogLine, rest: list[LogLine]) -> list[LogLine]:
@@ -70,7 +79,26 @@ def _fail(tool: LogLine, rest: list[LogLine]) -> list[LogLine]:
     return output
 
 
+def _subagent(tool: LogLine, body: list[LogLine]) -> list[LogLine]:
+    subs = [line for line in body if line.label == "sub"]
+    hidden = sum(int(line.text) for line in body if line.label == "more")
+    uses = len(subs) + hidden
+    seed = zlib.crc32(f"{tool.label}({tool.text})".encode())
+    per_use = _TOKENS_PER_USE + seed % _TOKEN_SPREAD
+    secs_per_use = _SECONDS_PER_USE + (seed >> 12) % _SECOND_SPREAD
+    output = [tool, *subs]
+    if hidden:
+        output.append(LogLine("result", f"… +{hidden} more tool uses", "dim"))
+    tokens = format_tokens(uses * per_use)
+    duration = format_duration(uses * secs_per_use)
+    text = f"Done ({uses} tool uses · {tokens} tokens · {duration})"
+    output.append(LogLine("result", text, "summary"))
+    return output
+
+
 def _reshape_block(tool: LogLine, body: list[LogLine]) -> list[LogLine]:
+    if tool.label == "Task" and any(line.label == "sub" for line in body):
+        return _subagent(tool, body)
     diffs = [line for line in body if line.kind == "diff"]
     if tool.label == "Edit":
         failure = next((line for line in body if _is_failure(line)), None)
@@ -82,7 +110,12 @@ def _reshape_block(tool: LogLine, body: list[LogLine]) -> list[LogLine]:
             for line in body
         )
         if not is_summarized and any(line.label in {"+", "-"} for line in diffs):
-            return _summarize_edit(tool, diffs)
+            hooks = [
+                line
+                for line in body
+                if line.kind == "result" and line.text.startswith(_HOOK_PREFIX)
+            ]
+            return _summarize_edit(tool, diffs, hooks)
         return [tool, *body]
     rest = _fail(tool, body)
     if tool.label == "Write":
@@ -111,7 +144,9 @@ def as_transcript(lines: Iterable[LogLine]) -> list[LogLine]:
 
     Edits lead with an ``Updated ... with N additions`` summary and renumbered
     diffs, writes preview their lines as plain code, and failures report an
-    exit code or a one-line error. Tool and quip lines keep their order;
+    exit code or a one-line error. A ``Task`` with nested ``sub`` calls keeps
+    them, folds ``more`` into ``… +N more tool uses``, and ends with a
+    ``Done (N tool uses · tokens · time)`` summary. Tool and quip lines keep their order;
     anything before the first tool passes through.
 
     Args:

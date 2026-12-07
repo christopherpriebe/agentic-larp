@@ -217,11 +217,33 @@ class Grammar:
         return _REFERENCE.sub(resolve, text)
 
 
+def _parse_nested(tag: str, rest: str) -> LogLine:
+    if tag == "sub":
+        if _TOOL.match(rest) is None:
+            message = f"sub: lines look like Name(argument), not {rest!r}"
+            raise GrammarError(message)
+        return LogLine("result", rest, "sub")
+    if not rest.isascii() or not rest.isdigit() or int(rest) < 1:
+        message = f"more: needs a whole number of at least 1, not {rest!r}"
+        raise GrammarError(message)
+    return LogLine("result", str(int(rest)), "more")
+
+
+def _check_nested(tag: str, row: str, *, in_task: bool, has_subs: bool) -> None:
+    if not in_task:
+        message = f"{tag}: lines belong inside a Task, in {row!r}"
+        raise GrammarError(message)
+    if tag == "more" and not has_subs:
+        message = f"more: needs a sub: line before it, in {row!r}"
+        raise GrammarError(message)
+
+
 def parse_activity(text: str, first_line: int = 1) -> list[LogLine]:
     """Turn a tagged activity script into log lines.
 
     Tags are ``tool: Name(arg)``, ``add:``, ``del:``, ``ok:``, ``fail:``,
-    ``note:``, and ``say:``.
+    ``note:``, and ``say:``. Inside a ``Task`` call, ``sub: Name(arg)`` is a
+    nested tool call and ``more: N`` stands for N further ones.
 
     Args:
         text: One tagged line per row; blank lines are ignored.
@@ -231,10 +253,11 @@ def parse_activity(text: str, first_line: int = 1) -> list[LogLine]:
         One log line per non-blank row.
 
     Raises:
-        GrammarError: If a row has an unknown tag or a malformed ``tool:``.
+        GrammarError: If a row has an unknown tag, a malformed ``tool:``, ``sub:``, or ``more:``.
     """
     lines: list[LogLine] = []
     number = first_line
+    in_task = has_subs = False
     for raw in text.splitlines():
         row = raw.strip()
         if not row:
@@ -250,6 +273,15 @@ def parse_activity(text: str, first_line: int = 1) -> list[LogLine]:
                 message = f"tool: lines look like Name(argument), not {rest!r}"
                 raise GrammarError(message)
             lines.append(LogLine("tool", tool.group(2), tool.group(1)))
+            in_task = tool.group(1) == "Task"
+            has_subs = False
+        elif tag in {"sub", "more"}:
+            _check_nested(tag, row, in_task=in_task, has_subs=has_subs)
+            has_subs = True
+            lines.append(_parse_nested(tag, rest))
+        elif has_subs and tag != "say":
+            message = f"a Task with sub: lines takes no {tag}: line, in {row!r}"
+            raise GrammarError(message)
         elif tag in _DIFF_SIGNS:
             lines.append(LogLine("diff", rest, _DIFF_SIGNS[tag], number))
             number += 1
@@ -257,6 +289,7 @@ def parse_activity(text: str, first_line: int = 1) -> list[LogLine]:
             lines.append(LogLine("result", rest, _RESULT_STYLES[tag]))
         elif tag == "say":
             lines.append(LogLine("quip", rest))
+            in_task = has_subs = False
         else:
             message = f"unknown tag {tag!r}"
             raise GrammarError(message)

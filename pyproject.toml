@@ -150,6 +150,10 @@ ignore = [
     "S311",    # randomness here is cosmetic (fake agents), never security
     "RUF001",  # TUI glyphs (❯ × ✓ ⎿) are intentional, not confusables
 ]
+"examples/*/tests/**" = [
+    "INP001",  # tests are not a package, same as tests/
+    "S101",    # pytest uses assert
+]
 "noxfile.py" = ["INP001"]
 ".claude/hooks/*.py" = [
     "INP001",  # standalone hook scripts
@@ -165,14 +169,18 @@ ban-relative-imports = "all"
 
 [tool.ruff.lint.isort]
 known-first-party = ["agentic_larp"]
+# Each example's own module is its local code: its own block after agentic_larp,
+# as the --new-app test template writes it. Add new examples here too.
+known-local-folder = ["hello"]
 
 # -------------------------------------------------------------------- ty
 
 [tool.ty.src]
-include = ["src", "tests", "noxfile.py", ".claude/hooks"]
+include = ["src", "tests", "examples", "noxfile.py", ".claude/hooks"]
 
 [tool.ty.environment]
-extra-paths = ["tests"]
+# The example plugin is not installed here, so its tests import it from source.
+extra-paths = ["tests", "examples/hello/src"]
 
 [tool.ty.rules]
 all = "error"

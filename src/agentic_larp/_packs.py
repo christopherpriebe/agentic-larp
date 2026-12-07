@@ -30,6 +30,8 @@ _BUILTIN_PACKS = (
     "thoughtleader",
     "clipfarm",
     "matchmaker",
+    "agi",
+    "microservices",
 )
 _BUILTIN_TOOLCHAINS = ("cpp", "typescript", "python", "rust")
 _DEFAULT_APP = "deploy"
@@ -201,7 +203,19 @@ def _parse_scenario(
     *,
     is_trusted: bool = False,
 ) -> Scenario:
-    data, pack, key = _read_pack(label, text)
+    parsed = _read_pack(label, text)
+    return _build_scenario(parsed, label, base, packs, is_trusted=is_trusted)
+
+
+def _build_scenario(
+    parsed: tuple[dict[str, object], dict[str, object], str],
+    label: str,
+    base: Grammar,
+    packs: Mapping[str, Scenario],
+    *,
+    is_trusted: bool = False,
+) -> Scenario:
+    data, pack, key = parsed
     is_abstract = bool(pack.get("abstract", False))
     names = _extends(label, pack)
     parents = [_parent(label, name, packs) for name in names]
@@ -245,6 +259,17 @@ def _parse_scenario(
         except GrammarError as err:
             raise _fail(label, str(err)) from err
     return scenario
+
+
+def _scenario_from_mapping(
+    data: dict[str, object], label: str, base: Grammar, packs: Mapping[str, Scenario]
+) -> Scenario:
+    # Build a scenario from an already parsed pack, as if read from TOML.
+    pack: object = data.get("pack")
+    key = pack.get("key") if isinstance(pack, dict) else None
+    if not isinstance(pack, dict) or not isinstance(key, str):
+        raise _fail(label, "missing [pack] key")
+    return _build_scenario((data, dict(pack), key), label, base, packs)
 
 
 def _text_table(label: str, where: str, value: object) -> dict[str, str]:

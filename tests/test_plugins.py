@@ -33,6 +33,8 @@ from support import FakeClock
 
 GROUP = "agentic_larp.testing"
 BUILTIN_APPS = {
+    "leaderboard",
+    "servicemesh",
     "call",
     "hacker",
     "deploy",

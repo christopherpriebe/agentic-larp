@@ -26,6 +26,8 @@ API = {
         "format_tokens",
         "AgentView",
         "InternView",
+        "PermissionPrompt",
+        "ManagerPing",
     },
     "agentic_larp.events": {
         "Event",
@@ -39,6 +41,7 @@ API = {
         "Report",
         "QuestionAsked",
         "QuestionAnswered",
+        "AgentLaidOff",
         "EventBus",
     },
     "agentic_larp.stages": {
@@ -58,6 +61,7 @@ API = {
         "AbandonStage",
         "run_flow",
         "run_screen",
+        "run_screensaver",
         "stage_registry",
         "STAGE_ENTRY_POINT_GROUP",
         "Mode",
@@ -72,6 +76,7 @@ API = {
         "FooterWidget",
         "AgentPanel",
         "QuestionWidget",
+        "ManagerWidget",
         "widget_registry",
         "render_entry",
         "SPOTLIGHT_HOLD",
@@ -135,6 +140,7 @@ API = {
     },
     "agentic_larp.plugins": {"load_registry"},
     "agentic_larp.questions": {"Option", "Question"},
+    "agentic_larp.repo": {"RepoProbe", "probe_repo", "repo_scenario"},
 }
 
 

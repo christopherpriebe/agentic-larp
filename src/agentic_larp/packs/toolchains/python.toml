@@ -3,6 +3,7 @@ key = "python"
 abstract = true
 
 [rules]
+format_hook_command = ["uv run ruff format #file#", "uv run ruff format ."]
 build_command = [
   { text = "#command#", weight = 2 },
   "uv sync",

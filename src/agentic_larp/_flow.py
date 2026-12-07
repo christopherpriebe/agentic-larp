@@ -68,6 +68,8 @@ class Session:
         task: What the agents "build".
         sim: The swarm, or ``None`` when the run has no agents.
         rng: Randomness for stages that need it.
+        receipt_rng: A private random source derived from ``rng`` when the
+            session is built, so the receipt does not depend on later draws.
         app: The app's exact registry key, or ``None`` for no app; the CLI
             resolves names case-insensitively.
         then: Shell command to run instead of an app, or ``None``.
@@ -89,6 +91,8 @@ class Session:
         on_error: Called with the name and error of each plugin that fails
             to load while the session looks registries up; by default the
             error is raised.
+        receipt: Whether the receipt stage prints its card of totals after
+            the one-line summary.
 
     Fields are validated when the session is built, not on later assignment.
 
@@ -115,12 +119,15 @@ class Session:
     apps: Mapping[str, App] | None = None
     widgets: Mapping[str, Callable[[Wall], Widget | PanelWidget]] | None = None
     on_error: Callable[[str, Exception], None] | None = None
+    receipt: bool = True
     _stack: ExitStack | None = field(default=None, init=False, repr=False)
     _live: Live | None = field(default=None, init=False, repr=False)
     _source: KeySource | None = field(default=None, init=False, repr=False)
     _pending: list[str] = field(default_factory=list, init=False, repr=False)
+    receipt_rng: random.Random = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
+        self.receipt_rng = random.Random(self.rng.getrandbits(64))
         if not isinstance(self.fps, int) or isinstance(self.fps, bool) or self.fps < 1:
             message = f"fps must be a whole number of at least 1, not {self.fps!r}"
             raise InvalidValueError(message)

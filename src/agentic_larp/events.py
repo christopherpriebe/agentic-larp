@@ -2,6 +2,7 @@
 
 from agentic_larp._events import (
     AgentFinished,
+    AgentLaidOff,
     AgentSpawned,
     Converged,
     Event,
@@ -17,6 +18,7 @@ from agentic_larp._events import (
 
 __all__ = [
     "AgentFinished",
+    "AgentLaidOff",
     "AgentSpawned",
     "Converged",
     "Event",

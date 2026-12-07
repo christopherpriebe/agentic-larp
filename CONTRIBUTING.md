@@ -22,6 +22,9 @@ uv run larp                # try it
 | `coverage` | combines coverage, writes `htmlcov/`, fails under 90% |
 | `build` | `uv build` into `dist/` |
 | `bump` | `nox -s bump -- major\|minor\|patch` |
+| `ci` | `nox -s ci -- [ref] [base]`: the default sessions on a clean clone of a commit, plus review flags |
+| `pr` | runs `ci` on the current `dev-*` branch, pushes it, opens a pull request against `dev` |
+| `autopilot` | `nox -s autopilot -- <task>`: an unattended Claude run, then `pr` |
 
 Pass arguments through to pytest with `uv run nox -s tests-3.11 -- -k name`.
 
@@ -90,7 +93,10 @@ type, the subagents, the skills (`/plan`, `/feature`, `/fix-gate`, `/release`),
 the hooks, and the permission allowlist. All of it is committed, so every
 contributor's agent behaves the same. `/marathon` runs a multi-hour plan
 with a commit per step and pauses when the subscription usage window nears
-its limit. Personal overrides go in `CLAUDE.local.md` and
+its limit, and with an `until:` deadline keeps planning new batches until the
+time is up. `/autopilot` (`uv run nox -s autopilot -- <task>`) runs one task
+unattended on its own branch and hands it to the `pr` session; a human merges.
+`/update-template` pulls in changes from the Copier template. Personal overrides go in `CLAUDE.local.md` and
 `.claude/settings.local.json`, both gitignored.
 
 ## Releasing

@@ -3,6 +3,7 @@ key = "rust"
 abstract = true
 
 [rules]
+format_hook_command = ["cargo fmt", "rustfmt #file#"]
 build_command = [
   { text = "#command#", weight = 2 },
   "cargo build",

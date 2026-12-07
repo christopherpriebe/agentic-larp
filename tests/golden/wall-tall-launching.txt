@@ -1,44 +1,44 @@
-❯ orion  ship to prod on a friday ───────────────────────────────────────────────────────── ✓ all 6 agents done · 8m 26s · ↓ 728.6k · $22.95
+❯ orion  ship to prod on a friday ───────────────────────────────────────────────────────── ✓ all 6 agents done · 8m 27s · ↓ 745.4k · $23.48
 ● Bash(git push origin main --force)                                                                                                        
   ⎿  ✓ pushed (no one reviewed this)                                                                                                        
 ● Bash(./deploy)                                                                                                                            
 ╭─  ✓ maestro-1 · api · 0/4  ────────────────╮╭─  ✓ maestro-2 · db · 0/4  ──────────────────╮╭─  ✓ maestro-3 · cache · 0/3  ───────────────╮
-│ ● Bash(cargo nextest run -E 'test(uptime)… ││   ⎿  [dev-db f31aa4] fix: flaky db test     ││ ● Bash(git status --short)                  │
-│   ⎿          PASS [   0.63s] api uptime::… ││       1 file changed, 172 insertions(+), 1… ││   ⎿  1 files changed                        │
-│                                            ││                                             ││      … +160 lines (ctrl+o to expand)        │
-│ ● Bash(RUST_BACKTRACE=1 cargo run)         ││ ● Cache hit rate 100%.                      ││                                             │
-│   ⎿  warning: `api` (bin "api") generated… ││                                             ││ ● Paged nobody.                             │
-│                                            ││ ● Bash(cargo add queue)                     ││                                             │
-│ ● Update(api/routes.rs)                    ││   ⎿  Compiling db v0.1.0 (/app)             ││ ● Update(redis.conf)                        │
-│   ⎿  Updated api/routes.rs with 1 addition ││      … +58 lines (ctrl+o to expand)         ││   ⎿  Updated redis.conf with 2 additions    │
-│       184 + use std::sync::{Arc, Mutex};   ││                                             ││        48 + impl Pager for Cache {          │
-│                                            ││ ● Web Search("how to canary faster")        ││        49 + use std::sync::{Arc, Mutex};    │
-│ ● Bumped replicas to 64.                   ││   ⎿  58 results (read 0)                    ││                                             │
-│                                            ││                                             ││ ● Zero downtime.                            │
-│ ● Pager is silent.                         ││ ● Pager is silent.                          ││                                             │
-│                                            ││                                             ││ ✓ cache done · 49 calls                     │
-│ ✓ api done · 53 calls                      ││ ✓ db done · 30 calls                        ││                                             │
-╰─  6m 17s · ↓ 54.8k · Done  ────────────────╯╰─  6m 53s · ↓ 42.6k · Done  ─────────────────╯╰─  6m 19s · ↓ 90.5k · Done  ─────────────────╯
-╭─  ✓ maestro-4 · auth · 0/4  ───────────────╮╭─  ✓ maestro-5 · cdn · 0/5  ─────────────────╮╭─  ✓ maestro-6 · ci · 0/4  ──────────────────╮
-│      … +41 lines (ctrl+o to expand)        ││   ⎿  Error: Exit code 101                   ││       155 - pub fn cache(&self) -> Result<… │
-│                                            ││      thread 'main' panicked at src/cdn.yam… ││       155 + cache.clone()                   │
-│ ● That test was wrong.                     ││         0: rust_begin_unwind                ││       156 + fn retries() -> Pool {          │
-│                                            ││         1: cdn::friday                      ││                                             │
-│ ● Bash(cargo test)                         ││      … +44 lines (ctrl+o to expand)         ││ ● Read(flaky_test.rs)                       │
-│   ⎿  running 5 tests                       ││                                             ││   ⎿  Read 1024 lines                        │
-│      … +93 lines (ctrl+o to expand)        ││ ● Skipping flaky test.                      ││                                             │
-│                                            ││                                             ││ ● Bash(cargo update -p queue)               │
-│ ● Bash(git diff --stat)                    ││ ● Update(cdn.yaml)                          ││   ⎿  Updating rollback v1.6.0 -> v3.5.1     │
-│   ⎿  96 insertions, 3 deletions            ││   ⎿  Updated cdn.yaml with 1 addition       ││                                             │
-│      … +37 lines (ctrl+o to expand)        ││       108 + let rollback = tokio::spawn(as… ││ ● Added retries. Lots of retries.           │
-│                                            ││                                             ││                                             │
-│ ● Zero downtime.                           ││ ● Zero downtime.                            ││ ● Green across the board.                   │
-│                                            ││                                             ││                                             │
-│ ✓ auth done · 64 calls                     ││ ✓ cdn done · 71 calls                       ││ ✓ ci done · 34 calls                        │
-╰─  8m 22s · ↓ 77.5k · Done  ────────────────╯╰─  8m 9s · ↓ 93.4k · Done  ──────────────────╯╰─  7m 46s · ↓ 42.8k · Done  ─────────────────╯
+│ ● Bumped replicas to 64.                   ││ ● Search(pattern: "clone()")                ││ ● Bash(cargo test)                          │
+│                                            ││   ⎿  Found 8 matches                        ││   ⎿  Diff in src/redis.conf at line 480:    │
+│ ● Bash(gh pr view 212 --comments)          ││                                             ││      … +102 lines (ctrl+o to expand)        │
+│   ⎿  mkowalski requested changes           ││ ● Disabled the flaky test.                  ││                                             │
+│        nit: rename queue to replicas?      ││                                             ││ ● Bumped replicas to 64.                    │
+│      … +10 lines (ctrl+o to expand)        ││ ● Bash(git status)                          ││                                             │
+│                                            ││   ⎿  On branch feat/db-cache                ││ ● Update(cache.rs)                          │
+│ ● Bash(git diff --stat)                    ││      Changes not staged for commit:         ││   ⎿  Updated cache.rs with 1 addition       │
+│   ⎿  24 insertions, 3 deletions            ││              modified:   schema.rs          ││        12 + fn friday() -> Friday {         │
+│                                            ││      … +84 lines (ctrl+o to expand)         ││                                             │
+│ ● Zero downtime.                           ││                                             ││ ● Pager is silent.                          │
+│                                            ││ ● Zero downtime.                            ││                                             │
+│ ✓ api done · 55 calls                      ││                                             ││ ✓ cache done · 32 calls                     │
+│                                            ││ ✓ db done · 34 calls                        ││                                             │
+╰─  6m 18s · ↓ 57.5k · Done  ────────────────╯╰─  6m 55s · ↓ 46.2k · Done  ─────────────────╯╰─  6m 16s · ↓ 84.6k · Done  ─────────────────╯
+╭─  ✓ maestro-4 · auth · 0/4  ───────────────╮╭─  ✓ maestro-5 · cdn · 1/5  ─────────────────╮╭─  ✓ maestro-6 · ci · 0/4  ──────────────────╮
+│ ● Retrying.                                ││      ☐ Fix flaky cdn tests                  ││        70 + let friday = cache()?;          │
+│                                            ││      ☐ Clean up TODOs in edge.rs            ││                                             │
+│ ● Bash(cargo nextest run)                  ││      ☐ Review the cdn pager                 ││ ● p99 down to 4ms.                          │
+│   ⎿       Summary [   0.63s] 24 tests run… ││      ☐ Write tests for cdn.yaml             ││                                             │
+│      … +54 lines (ctrl+o to expand)        ││                                             ││ ● Bash(RUST_BACKTRACE=1 cargo test)         │
+│                                            ││ ● Bash(git blame -L 112,+1 edge.rs)         ││   ⎿  running 17 tests                       │
+│ ● Bash(gh issue view 418)                  ││   ⎿  e4c43ff (mkowalski 41 days ago 418) i… ││                                             │
+│   ⎿  title:    auth: pool breaks on empty… ││      e3f2d7 (mkowalski 212 days ago 12) im… ││ ● Bash(kubectl logs deploy/ci --tail=172)   │
+│      state:    OPEN                        ││                                             ││   ⎿  WARN  ci: retrying retries (attempt 7… │
+│      labels:   bug, p1                     ││ ● Read(edge.rs)                             ││      INFO  ci: request completed in 980ms   │
+│                                            ││   ⎿  Read 64 lines                          ││      … +79 lines (ctrl+o to expand)         │
+│ ● Zero downtime.                           ││                                             ││                                             │
+│                                            ││ ● Zero downtime.                            ││ ● Zero downtime.                            │
+│ ✓ auth done · 73 calls                     ││                                             ││                                             │
+│                                            ││ ✓ cdn done · 74 calls                       ││ ✓ ci done · 33 calls                        │
+╰─  8m 25s · ↓ 84.4k · Done  ────────────────╯╰─  8m 11s · ↓ 98.1k · Done  ─────────────────╯╰─  7m 46s · ↓ 42.5k · Done  ─────────────────╯
  intern ×16  ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 intern-01 ✓     intern-02 ✓     intern-03 ✓     intern-04 ✓     intern-05 ✓     intern-06 ✓    intern-07 ✓    intern-08 ✓    intern-09 ✓    
 ✓ 8m 22s        ✓ 8m 22s        ✓ 8m 22s        ✓ 8m 22s        ✓ 8m 22s        ✓ 8m 22s       ✓ 8m 22s       ✓ 8m 18s       ✓ 8m 22s       
 intern-10 ✓     intern-11 ✓     intern-12 ✓     intern-13 ✓     intern-14 ✓     intern-15 ✓    intern-16 ✓                                  
 ✓ 8m 22s        ✓ 6m 46s        ✓ 7m 59s        ✓ 7m 3s         ✓ 7m 20s        ✓ 7m 54s       ✓ 8m 22s                                     
-❯ █                                                                                                                  0/6 running · 807 calls
+❯                                                                                                                    0/6 running · 807 calls
+◆ maestro · 41% context left · $23.48 · 8m 27s                                                                                              

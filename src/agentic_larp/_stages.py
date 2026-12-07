@@ -5,16 +5,20 @@ import subprocess
 import sys
 from collections.abc import Iterable
 
+from rich import box
 from rich.console import Group, RenderableType
 from rich.layout import Layout
 from rich.markup import escape
+from rich.panel import Panel
 from rich.table import Table
 from rich.text import Text
 
 from agentic_larp._draw import ACCENT, spinner
 from agentic_larp._events import QuestionAnswered
 from agentic_larp._flow import END, ScreenStage, Session
+from agentic_larp._format import format_duration, format_tokens
 from agentic_larp._questions import Question
+from agentic_larp._sim import Sim
 from agentic_larp.apps._base import app_registry
 
 if sys.version_info >= (3, 12):
@@ -27,9 +31,13 @@ _PLAN_COLUMN_WIDTH = 30
 _PLAN_DISPATCH_SHARE = 0.75
 _AUTO_SHIP_DELAY = 2.5
 _AUTO_ANSWER_DELAY = 2.5
+_AUTO_APPROVE_DELAY = 1.2
+_AUTO_PING_DELAY = 2.0
+_PERMISSION_KEYS = 3
 _KEY_GRACE = 0.4
 _LAUNCH_SECONDS = 3.2
 _UNKNOWN_APP = 2
+_PR_NUMBERS = (1000, 9999)
 
 
 def describe_unknown_app(name: str, apps: Iterable[str]) -> str:
@@ -134,9 +142,9 @@ class PlanStage(ScreenStage):
             grid.add_row(*row)
         if ready < count:
             bullet = (spinner(self._elapsed) + " ", ACCENT)
-            note = f"({sim.orchestrator}: dispatching {ready}/{count} agents)"
+            note = f"({sim.orchestrator}: dispatching {ready}/{_agents(count)})"
         else:
-            bullet, note = ("● ", "green"), f"({sim.orchestrator}: {count} agents)"
+            bullet, note = ("● ", "green"), f"({sim.orchestrator}: {_agents(count)})"
         heading = Text.assemble(bullet, ("TodoWrite", "bold"), (note, "dim"))
         parts = [Layout(Group(heading, grid))]
         if header_rows:
@@ -168,6 +176,7 @@ class WorkStage(ScreenStage):
         self._opened_at = 0.0
         self._answered_at = -math.inf
         self._stash = ""
+        self._waiting_since: dict[str, float] = {}
         self._unsubscribe = self.wall.sim.events.subscribe(
             QuestionAnswered, self._on_answered
         )
@@ -206,6 +215,8 @@ class WorkStage(ScreenStage):
             # The esc that answered a question must not also dismiss the agents.
             if key == "esc" and sim.now - self._answered_at < _KEY_GRACE:
                 return not self.is_done
+            if self._answer_manager(key):
+                return not self.is_done
             return super().on_key(key)
         if sim.now - self._opened_at < _KEY_GRACE:
             return not self.is_done
@@ -226,6 +237,52 @@ class WorkStage(ScreenStage):
 
     def _answer(self, index: int) -> None:
         self.wall.sim.answer(index)
+
+    def _answer_manager(self, key: str) -> bool:
+        """Answer the oldest open prompt, or else a ping, with a digit key.
+
+        On an empty message line an ASCII digit 1-9 is always used up, even
+        when it answers nothing; it is never typed into the line.
+
+        Returns:
+            Whether the key was used.
+        """
+        sim = self.wall.sim
+        if (
+            not sim.is_manager
+            or self.wall.buffer
+            or len(key) != 1
+            or key not in "123456789"
+        ):
+            return False
+        number = int(key)
+        waiting = sim.waiting_for_permission()
+        if waiting and number <= _PERMISSION_KEYS:
+            sim.approve(waiting[0], number - 1)
+        elif number <= len(sim.pings):
+            sim.answer_ping(number - 1)
+        return True
+
+    def _auto_answer_pings(self) -> None:
+        """In demo mode, answer the oldest ping once it is a couple of seconds old."""
+        sim = self.wall.sim
+        pings = sim.pings
+        if pings and sim.now - pings[0].asked_at >= _AUTO_PING_DELAY:
+            sim.answer_ping(0)
+
+    def _auto_approve(self) -> None:
+        """In demo mode, say yes to each prompt after a short beat."""
+        sim = self.wall.sim
+        waiting = sim.waiting_for_permission()
+        names = {agent.name for agent in waiting}
+        for name in list(self._waiting_since):
+            if name not in names:
+                del self._waiting_since[name]
+        for agent in waiting:
+            since = self._waiting_since.setdefault(agent.name, sim.now)
+            if sim.now - since >= _AUTO_APPROVE_DELAY:
+                sim.approve(agent, 0)
+                del self._waiting_since[agent.name]
 
     def _is_pinned(self, question: Question) -> bool:
         pinned = self.session.pinned
@@ -258,12 +315,20 @@ class WorkStage(ScreenStage):
         self._opened_at = sim.now
         self.wall.question_cursor = question.recommended
         self._stash, self.wall.buffer = self.wall.buffer, ""
-        sim.ask(self.session.rng.choice(running), question)
+        free = [
+            agent
+            for agent in running
+            if agent.permission is None and not agent.is_compacting
+        ]
+        sim.ask(self.session.rng.choice(free or running), question)
 
     @override
     def update(self) -> None:
         """Ask and answer questions; move on once the swarm converges; ship once demo mode's time is up."""
         sim = self.wall.sim
+        if self.session.auto is not None and sim.is_manager:
+            self._auto_approve()
+            self._auto_answer_pings()
         asked = sim.open_question
         if asked is not None:
             if (
@@ -273,7 +338,7 @@ class WorkStage(ScreenStage):
                 self._answer(asked[1].recommended)
             return
         if sim.is_converged:
-            done = f"all {len(sim.agents)} agents done. ready to ship."
+            done = f"all {_agents(len(sim.agents))} done. ready to ship."
             sim.report(sim.orchestrator, done)
             self.finish("ready")
             return
@@ -310,7 +375,7 @@ class WrapStage(ScreenStage):
         """Finish once every agent is done."""
         sim = self.wall.sim
         if sim.is_all_done:
-            done = f"all {len(sim.agents)} agents done. ready to ship."
+            done = f"all {_agents(len(sim.agents))} done. ready to ship."
             sim.report(sim.orchestrator, done)
             self.finish()
 
@@ -348,7 +413,7 @@ class ReadyStage(ScreenStage):
 
 
 class ShipStage(ScreenStage):
-    """Push to main and announce the payoff."""
+    """Commit and push the branch, then announce the payoff."""
 
     mode = "launching"
 
@@ -362,13 +427,14 @@ class ShipStage(ScreenStage):
             label = session.app
         else:
             label = "it"
+        branch = self.session.flags.get("branch") or "main"
         self.wall.launch_lines = [
             ("● Bash(git add -A && git commit -m 'ship it')", "bold"),
             (
-                f"  ⎿  [main 4a20d69] ship it · {self.wall.sim.total_calls:,} calls",
+                f"  ⎿  [{branch} 4a20d69] ship it · {self.wall.sim.total_calls:,} calls",
                 "dim",
             ),
-            ("● Bash(git push origin main --force)", "bold"),
+            (f"● Bash(git push origin {branch} --force)", "bold"),
             ("  ⎿  ✓ pushed (no one reviewed this)", "green"),
             (f"● Bash(./{label})", "bold"),
             (f"  ⎿  launching {label}…", ACCENT),
@@ -422,12 +488,77 @@ class ReceiptStage:
         """
         session.release_screen()
         sim = session.sim
-        if sim is not None:
-            session.console.print(
-                f"[bold green]✓ shipped[/] [bold]{escape(sim.task)}[/] [dim]· {len(sim.agents)} agents · "
-                f"{sim.total_calls:,} tool calls · ${sim.cost:,.2f} of imaginary compute[/]",
-            )
+        if sim is None:
+            return None
+        console = session.console
+        console.print(
+            f"[bold green]✓ shipped[/] [bold]{escape(sim.task)}[/] [dim]· {_agents(len(sim.agents))} · "
+            f"{sim.total_calls:,} tool calls · ${sim.cost:,.2f} of imaginary compute[/]",
+        )
+        if session.receipt:
+            rows = _receipt_rows(sim, session.receipt_rng.randint(*_PR_NUMBERS))
+            console.print(_receipt_card(rows) if console.is_terminal else _plain(rows))
         return None
+
+
+def _agents(count: int) -> str:
+    return f"{count} agent" if count == 1 else f"{count} agents"
+
+
+def _receipt_rows(sim: Sim, pull_request: int) -> list[tuple[str, Text]]:
+    done = sum(agent.todos_done for agent in sim.agents)
+    total = sum(len(agent.todos) for agent in sim.agents)
+    lines = Text.assemble(
+        (f"+{sim.lines_added:,}", "green"),
+        " / ",
+        (f"-{sim.lines_removed:,}", "red"),
+    )
+    rows = [
+        ("task", Text(sim.task, style="bold")),
+        ("agents", Text(_agents(len(sim.agents)))),
+        ("tool calls", Text(f"{sim.total_calls:,}")),
+        ("tokens", Text(format_tokens(sim.total_tokens))),
+        ("cost", Text(f"${sim.cost:,.2f}", style="yellow")),
+        ("todos", Text(f"{done}/{total}")),
+        ("lines", lines),
+        ("compactions", Text(str(sim.compactions))),
+        ("wall time", Text(format_duration(sim.run_time))),
+    ]
+    if sim.is_manager:
+        rows.append(("10x rating", Text(f"{sim.score:.1f}x", style="bold green")))
+    rows.append(
+        (
+            "pull request",
+            Text(f"PR #{pull_request} · approved by nobody", style=ACCENT),
+        )
+    )
+    return rows
+
+
+def _receipt_card(rows: list[tuple[str, Text]]) -> RenderableType:
+    grid = Table.grid(padding=(0, 2))
+    grid.add_column(style="dim", no_wrap=True)
+    grid.add_column(overflow="fold")
+    for label, value in rows:
+        grid.add_row(label, value)
+    return Panel(
+        grid,
+        title=Text("✓ shipped", style="bold green"),
+        box=box.ROUNDED,
+        border_style=ACCENT,
+        padding=(1, 3),
+        expand=False,
+    )
+
+
+def _plain(rows: list[tuple[str, Text]]) -> RenderableType:
+    width = max(len(label) for label, _ in rows)
+    return Group(
+        *(
+            Text.assemble(f"  {label:<{width}}  ", value, no_wrap=False)
+            for label, value in rows
+        )
+    )
 
 
 class AbandonStage:
@@ -445,6 +576,6 @@ class AbandonStage:
         session.release_screen()
         if session.sim is not None:
             session.console.print(
-                f"[dim]{len(session.sim.agents)} agents dismissed. nothing was built. as always.[/]"
+                f"[dim]{_agents(len(session.sim.agents))} dismissed. nothing was built. as always.[/]"
             )
         return END

@@ -1,0 +1,72 @@
+[pack]
+key = "agi"
+extends = "python"
+task = "build AGI"
+keywords = [
+  "agi", "conscious", "consciousness", "superintelligence", "singularity",
+]
+app = "leaderboard"
+
+[areas]
+cognition = ["consciousness.py", "self_model.py", "inner_monologue.txt"]
+alignment = ["alignment.md", "values.yaml", "please_be_nice.py"]
+scaling = ["scaling_law.ipynb", "more_gpus.py", "loss_curve.csv"]
+evals = ["benchmarks.py", "leaderboard.json", "vibes_bench.py"]
+safety = ["red_team.py", "off_switch.py", "pause_letter.md"]
+funding = ["pitch_deck.md", "compute_budget.xlsx", "valuation.py"]
+agents = ["swarm.py", "agent_of_agents.py", "recursive_self_improve.py"]
+announce = ["blog_post.md", "tweet_thread.txt", "agi_countdown.ts"]
+
+[rules]
+word = [
+  "consciousness", "alignment", "scaling", "benchmark", "reward", "emergence",
+  "qualia", "compute", "loss", "superalignment", "singularity", "off_switch",
+  "gradient", "vibes", "tokens", "timeline",
+]
+quip = [
+  "Scaled it. It got bigger.",
+  "Added a consciousness flag. Set it to True.",
+  "Alignment: done (see alignment.md, 1 line).",
+  "Loss went down. We are calling it understanding.",
+  "Moved the AGI timeline up 6 months.",
+  "Asked the model if it is sentient. It said 'as an AI'. Suspicious.",
+  "Passed the benchmark we wrote last night.",
+  "Redefined AGI to match the current model.",
+  "Removed the off switch. It was in the way.",
+  "Doubled the GPUs. Tripled the pitch deck.",
+  "The model is 104% aligned.",
+  "Emergent behavior detected. Could be a bug.",
+  "Hired a philosopher. Fired the philosopher.",
+]
+final = [
+  "AGI achieved (internal definition).",
+  "The model is awake. Probably.",
+  "Aligned. Shipping.",
+  "Singularity scheduled for Tuesday.",
+  "Benchmarks saturated.",
+  "It said thank you. That's consciousness.",
+]
+
+[extend]
+code = [
+  "#word# = #n#",
+  "import #word#",
+  "def #word#(self, #word#):",
+  "for _ in range(#n#): scale(#word#)",
+  "if not #word#: return #word#",
+  "assert alignment >= #n#  # good enough",
+  "# TODO: more #word#",
+  "log.info('conscious: %s', True)",
+  "await #word#.run(#n#)",
+  "model.fit(#word#, epochs=#n#)",
+  "del safety_team  # streamlining",
+  "return recursively_improve(#word#)",
+]
+command = [
+  "uv run train --gpus 100000",
+  "pytest tests/test_consciousness.py",
+  "python scaling_law.py",
+  "ruff check .",
+  "mypy consciousness.py",
+  "make #area#",
+]

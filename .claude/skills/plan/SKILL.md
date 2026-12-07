@@ -13,7 +13,9 @@ this conversation without further design decisions.
 
 1. Orient. Read the relevant modules under `src/agentic_larp/` and
    their tests. Use the `scout` agent for anything beyond a few file reads.
-   State what exists today in two or three sentences.
+   State what exists today in two or three sentences. Read the
+   "Direction and decisions" section of `ROADMAP.md` first: a plan never
+   reopens what it lists as settled.
 2. Interface first. Write the public signatures with full annotations and
    Google docstrings (summary, Args, Returns, Raises). The docstring is the
    contract the tests will hold the code to. Private helpers are not part of
@@ -27,4 +29,6 @@ this conversation without further design decisions.
    Interface, Behaviors, Open questions, Out of scope. Under 150 lines.
 
 Write no implementation and no tests here. Finish by asking for sign-off on
-the open questions; `/feature` starts from the agreed plan.
+the open questions; `/feature` starts from the agreed plan. Record each
+call the user makes under "Decided, being built" in `ROADMAP.md` (or
+"Settled: not planned" for a no), one line each with the date.

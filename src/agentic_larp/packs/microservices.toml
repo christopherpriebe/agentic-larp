@@ -1,0 +1,69 @@
+[pack]
+key = "microservices"
+extends = "typescript"
+task = "split the monolith"
+keywords = [
+  "monolith", "microservice", "microservices", "kubernetes", "k8s",
+  "servicemesh", "istio",
+]
+app = "servicemesh"
+
+[areas]
+gateway = ["gateway.ts", "routes.yaml", "rate_limit.ts"]
+billing = ["billing-service.ts", "invoice-service.ts", "billing.proto"]
+auth = ["auth-service.ts", "token-service.ts", "login-button-service.ts"]
+mesh = ["istio.yaml", "sidecar.yaml", "mesh_policy.yaml"]
+cluster = ["Dockerfile", "deployment.yaml", "helm_values.yaml"]
+tracing = ["tracing.ts", "span_collector.ts", "why_is_it_slow.md"]
+events = ["event_bus.ts", "kafka_topics.json", "dead_letters.ts"]
+monolith = ["monolith.ts", "TODO_delete_me.md", "last_working_build.txt"]
+
+[rules]
+word = [
+  "service", "pod", "sidecar", "mesh", "gateway", "replica", "topic",
+  "contract", "latency", "namespace", "cluster", "ingress", "retry", "trace",
+  "queue", "yaml",
+]
+quip = [
+  "Split it. Now there are two problems, both remote.",
+  "Extracted a service for the login button.",
+  "400 lines of YAML per 4 lines of code.",
+  "Added a sidecar to the sidecar.",
+  "Latency went from 4 ms to 900 ms. That is the network.",
+  "Billing is now eventually consistent. So is the invoice.",
+  "Each service has its own database. None has the data.",
+  "Wrote the 14th retry policy.",
+  "Distributed the monolith. Kept the coupling.",
+  "Pod restarted. Nobody knows why. Nobody is surprised.",
+  "Added tracing so we can see where it is slow.",
+  "Deleted the monolith. Restored the monolith.",
+  "Contract tests pass. The contract is wrong.",
+]
+final = [
+  "400 services. 1 user.",
+  "Deployed. Mostly.",
+  "The monolith is gone (it is a service now).",
+  "All pods are Running.",
+  "Mesh is healthy.",
+  "On-call rotation created.",
+]
+
+[extend]
+code = [
+  "await #word#.call('#word#-service');",
+  "export const #word.camel# = '#word#';",
+  "if (!#word#) throw new Error('#word# unavailable');",
+  "retry(#n#, () => #word#.fetch());",
+  "// TODO: this should be its own service",
+  "kafka.send('#word#', { #word#: #n# });",
+  "const #word.camel# = useMesh('#word#');",
+  "replicas: #n#",
+]
+command = [
+  "kubectl apply -f deployment.yaml",
+  "kubectl get pods --all-namespaces",
+  "helm upgrade --install #area# ./chart",
+  "istioctl analyze",
+  "npm test",
+  "docker build -t #area#-service .",
+]

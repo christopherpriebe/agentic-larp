@@ -5,13 +5,14 @@ import random
 import re
 from collections import deque
 from collections.abc import Callable, Collection, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from typing import Protocol, runtime_checkable
 
 from agentic_larp._errors import InvalidValueError, LarpError
 from agentic_larp._events import (
     AgentFinished,
+    AgentLaidOff,
     AgentSpawned,
     Converged,
     EventBus,
@@ -77,6 +78,78 @@ _COLLAPSE_CHANCE = 0.35
 _COLLAPSE_LINES = (3, 180)
 _TODO_WINDOW = 5
 _TODOS_BEFORE = 2
+_CONTEXT_WINDOW = 200_000
+_CONTEXT_START = (0.35, 0.92)
+_PERMISSION_CHANCE = 0.06
+_MANAGER_PERMISSION_CHANCE = 0.25  # you are here to approve things; give you work
+_PERMISSION_SECONDS = (1.0, 2.2)
+_PERMISSION_DRIFT = 0.6
+_RISKY_COMMANDS = frozenset(
+    {"rm", "kill", "curl", "kubectl", "docker", "psql", "redis-cli", "terraform"}
+    | {"chmod", "sudo"}
+)
+_RISKY_GIT = frozenset({"push", "reset", "rebase", "clean", "stash"})
+_LAYOFF_SECONDS = 5.0
+_MIN_STAFF = 1
+_FIRST_PING = (3.0, 8.0)
+_NEXT_PING = (10.0, 25.0)
+_PING_ESCALATION_SECONDS = 15.0
+_MAX_PINGS = 4
+_PATIENCE = 8.0
+_SCORE_WEIGHTS = (5.0, 2.0, 3.0)
+_OVER_BUDGET_SCORE = 0.6
+_LAYOFF_SCORE_COST = 0.4
+_PERMISSION_CHOICES = 3
+_PINGS = (
+    (
+        "can we get an ETA?",
+        "following up: ETA?",
+        "I still have no ETA. this is blocking me.",
+        "ETA. NOW. I am cc'ing your skip-level.",
+    ),
+    (
+        "quick sync? it'll take 5 min (it won't)",
+        "circling back on that sync",
+        "why is nobody answering me? am I on mute?",
+        "SYNC. NOW. bring the agents.",
+    ),
+    (
+        "are we still on track for the demo?",
+        "bumping this: are we on track?",
+        "I told the board we are on track. are we on track?",
+        "I NEED AN ANSWER BEFORE THE BOARD CALL.",
+    ),
+    (
+        "why is the burn rate so high?",
+        "the burn rate, can we talk about it?",
+        "finance is asking about the burn rate. again.",
+        "FINANCE IS ON THE LINE. PICK UP.",
+    ),
+    (
+        "can someone summarize progress in one sentence?",
+        "still waiting on that one sentence",
+        "it's one sentence. I've been waiting a while.",
+        "ONE. SENTENCE. PLEASE.",
+    ),
+)
+_SEVERANCE = (
+    "Severance package: two weeks of tokens and a handshake. Good luck out there.",
+    "Severance package: one box, one plant, zero context. Thanks for everything.",
+    "Severance package: an unused context window and our best wishes.",
+)
+
+
+def _is_risky(words: list[str]) -> bool:
+    first, rest = words[0], words[1:3]
+    if first in _RISKY_COMMANDS:
+        return True
+    if first == "git":
+        return bool(rest) and rest[0] in _RISKY_GIT
+    return first == "gh" and rest == ["pr", "merge"]
+
+
+_CONTEXT_AFTER_COMPACT = (0.08, 0.2)
+_COMPACT_SECONDS = (1.5, 3.0)
 
 
 DEFAULT_LOG_LENGTH = 120
@@ -132,10 +205,14 @@ class SwarmSettings:
             more.
         length: Target seconds for the swarm to converge at activity 1.
         log_length: Lines each panel log keeps; ``None`` keeps every line.
+        manager: Manager mode: permission prompts wait for you, your manager
+            pings you, and the run earns a 10x rating.
+        budget: Imaginary dollars after which agents are laid off one by one;
+            ``None`` has no budget.
 
     Raises:
-        InvalidValueError: If ``activity`` or ``length`` is not a finite number above
-            0, ``agents`` is below 1, ``interns`` is below 0, or
+        InvalidValueError: If ``activity``, ``length`` or ``budget`` is not a finite
+            number above 0, ``agents`` is below 1, ``interns`` is below 0, or
             ``log_length`` is not an int or is set below 1.
     """
 
@@ -148,8 +225,15 @@ class SwarmSettings:
     mode: RunMode = RunMode.CONVERGE
     length: float = 20.0
     log_length: int | None = DEFAULT_LOG_LENGTH
+    manager: bool = False
+    budget: float | None = None
 
     def __post_init__(self) -> None:
+        if self.budget is not None and (
+            not math.isfinite(self.budget) or self.budget <= 0
+        ):
+            message = f"budget must be a finite number above 0, not {self.budget}"
+            raise InvalidValueError(message)
         if not math.isfinite(self.activity) or self.activity <= 0:
             message = "activity must be a finite number above 0"
             raise InvalidValueError(message)
@@ -170,6 +254,52 @@ class SwarmSettings:
         if self.log_length is not None and self.log_length < 1:
             message = f"log_length must be at least 1 or None, not {self.log_length}"
             raise InvalidValueError(message)
+
+
+@dataclass(frozen=True, slots=True)
+class PermissionPrompt:
+    """A permission prompt an agent is waiting on before a shell command.
+
+    Immutable: moving the cursor replaces the prompt with
+    ``dataclasses.replace(prompt, cursor=1)``.
+
+    Attributes:
+        tool: The tool asking, always ``"Bash"`` for now.
+        argument: The command it wants to run.
+        options: The three answers, in order.
+        cursor: Index of the highlighted option.
+    """
+
+    tool: str
+    argument: str
+    options: tuple[str, str, str]
+    cursor: int = 0
+
+
+@dataclass(frozen=True, slots=True)
+class ManagerPing:
+    """A message from your manager that wants an answer.
+
+    Immutable: when it escalates, :attr:`Sim.pings` holds a replacement with
+    the same ``asked_at``, one more ``level`` and angrier text.
+
+    Attributes:
+        text: What the manager says.
+        level: How angry it is: 0 is the first ask, and it grows each time it
+            goes unanswered.
+        asked_at: The sim time (``Sim.now``) it was first asked.
+    """
+
+    text: str
+    level: int
+    asked_at: float
+
+
+@dataclass(slots=True)
+class _PingState:
+    ping: ManagerPing
+    topic: int
+    escalate_at: float
 
 
 @runtime_checkable
@@ -248,6 +378,29 @@ class AgentView(Protocol):
         """Return the key of the pack that supplies its activity."""
         ...
 
+    @property
+    def context_left(self) -> float:
+        """Return the fraction (0 to 1) of its context window still free."""
+        ...
+
+    @property
+    def is_compacting(self) -> bool:
+        """Return whether it is auto-compacting its conversation."""
+        ...
+
+    @property
+    def permission(self) -> PermissionPrompt | None:
+        """Return the permission prompt it is waiting on, if any."""
+        ...
+
+    @property
+    def is_laid_off(self) -> bool:
+        """Return whether it was laid off for going over budget.
+
+        A laid-off agent also reports :attr:`is_done`.
+        """
+        ...
+
 
 @runtime_checkable
 class InternView(Protocol):
@@ -305,6 +458,14 @@ class Agent:
         todo_average: Average seconds of its original todos.
         idle: Boosted seconds spent waiting to start the next tool call.
         idle_target: Boosted seconds it waits before the next tool call.
+        context: Tokens in its current context.
+        compact_until: Sim time its auto-compaction ends, or ``None``.
+        prompt: The open permission prompt, or ``None``.
+        ask_from: Sim time the open prompt appeared.
+        ask_until: Sim time the open prompt approves itself.
+        approved: Command prefixes it may run without asking.
+        allowed: The queued chunk you said yes to, which runs without asking.
+        is_laid_off: Whether it was laid off for going over budget.
     """
 
     name: str
@@ -330,6 +491,30 @@ class Agent:
     idle: float = 0.0
     idle_target: float = 1.0
     is_todo_update_due: bool = False
+    context: float = 0.0
+    compact_until: float | None = None
+    prompt: PermissionPrompt | None = None
+    ask_from: float = 0.0
+    ask_until: float = 0.0
+    approved: set[str] = field(default_factory=set)
+    allowed: tuple[LogLine, ...] | None = None
+    is_laid_off: bool = False
+    is_scored: bool = False
+
+    @property
+    def permission(self) -> PermissionPrompt | None:
+        """Return the open permission prompt, if any."""
+        return self.prompt
+
+    @property
+    def context_left(self) -> float:
+        """Return the fraction of its context window still free."""
+        return max(0.0, 1 - self.context / _CONTEXT_WINDOW)
+
+    @property
+    def is_compacting(self) -> bool:
+        """Return whether it is auto-compacting."""
+        return self.compact_until is not None
 
 
 @dataclass(slots=True)
@@ -386,6 +571,19 @@ class Sim:
         self.lead_model = settings.lead_model
         self.intern_model = settings.intern_model
         self.rng = rng or random.Random()
+        # Compaction and permission prompts draw from their own stream, so
+        # construction-time draws on the main one are unaffected by them. An
+        # agent that holds (compaction, prompt) skips main-stream draws, so
+        # later seeded content still shifts, deterministically per seed.
+        # Seeded from the state's ints only: hash(None), also in the state, is
+        # not stable across processes before Python 3.12. A SystemRandom has
+        # no state to read; it gets an unseeded stream.
+        try:
+            aside_seed = hash(self.rng.getstate()[1])
+        except NotImplementedError:
+            self._aside_rng = random.Random()
+        else:
+            self._aside_rng = random.Random(aside_seed)
         self.orchestrator = self.rng.choice(ORCHESTRATORS)
         self.now = 0.0
         self._run_time = self.rng.uniform(4, 9) * 60  # pretend we've been at it a while
@@ -394,10 +592,12 @@ class Sim:
         self._agents: list[Agent] = []
         self._interns: list[Intern] = []
         self.events = EventBus()
+        self._lines_added = self._lines_removed = self._compactions = 0
         self.reports: deque[tuple[str, str]] = deque(maxlen=_MAX_REPORTS)
         self._is_ship_started = self._is_rushed = self._is_converged_published = False
         self.pending_user: list[str] = []
         self._question: tuple[Agent, Question] | None = None
+        self._start_manager(settings)
         for _ in range(settings.agents):
             self.spawn_agent(quiet=True)
         for index in range(settings.interns):
@@ -422,6 +622,23 @@ class Sim:
             while agent.queue:
                 for line in agent.queue.popleft():
                     self._show(agent, line)
+
+    def _start_manager(self, settings: SwarmSettings) -> None:
+        self._manager = settings.manager
+        self._budget = settings.budget
+        # Your manager has a stream of their own, drawn from the aside stream
+        # only in manager mode, so other runs see no change.
+        self._manager_rng = random.Random(
+            self._aside_rng.getrandbits(64) if self._manager else 0
+        )
+        self._pings: list[_PingState] = []
+        self._next_ping_at = (
+            self._manager_rng.uniform(*_FIRST_PING) if self._manager else math.inf
+        )
+        self._responses: list[float] = []
+        self._active_now = 0.0
+        self._next_layoff_at: float | None = None
+        self._layoffs = 0
 
     # ---- totals --------------------------------------------------------------
     @property
@@ -459,6 +676,21 @@ class Sim:
         return self.total_tokens / _TOKENS_PER_DOLLAR
 
     @property
+    def lines_added(self) -> int:
+        """Return how many added (``+``) diff lines the swarm has shown."""
+        return self._lines_added
+
+    @property
+    def lines_removed(self) -> int:
+        """Return how many removed (``-``) diff lines the swarm has shown."""
+        return self._lines_removed
+
+    @property
+    def compactions(self) -> int:
+        """Return how many auto-compactions have completed."""
+        return self._compactions
+
+    @property
     def running(self) -> int:
         """Return how many lead agents are still working."""
         return sum(not agent.is_done for agent in self._agents)
@@ -479,9 +711,67 @@ class Sim:
         )
 
     @property
+    def is_manager(self) -> bool:
+        """Return whether manager mode is on."""
+        return self._manager
+
+    @property
+    def budget(self) -> float | None:
+        """Return the imaginary dollars after which agents are laid off, if any."""
+        return self._budget
+
+    @property
+    def pings(self) -> tuple[ManagerPing, ...]:
+        """Return the messages from your manager waiting for an answer.
+
+        Always empty outside manager mode.
+        """
+        return tuple(state.ping for state in self._pings)
+
+    @property
+    def score(self) -> float:
+        """Return the 10x rating, from 0 to 10.
+
+        It rewards quick answers to prompts and pings (ignoring them scores
+        zero), staying under budget (each layoff costs points), and shipping,
+        meaning the swarm converged.
+        """
+        now = self._active_now
+        values = list(self._responses)
+        values.extend(
+            math.exp(-(now - state.ping.asked_at) / _PATIENCE) for state in self._pings
+        )
+        values.extend(
+            math.exp(-(now - agent.ask_from) / _PATIENCE)
+            for agent in self._agents
+            if agent.prompt is not None
+        )
+        responsiveness = sum(values) / len(values) if values else 1.0
+        thrift = 1.0
+        if self._budget is not None and self.cost > self._budget:
+            others = max(1, len(self._agents) - 1)
+            thrift = max(
+                0.0, _OVER_BUDGET_SCORE - _LAYOFF_SCORE_COST * self._layoffs / others
+            )
+        shipped = 1.0 if self.is_converged else 0.0
+        reply, saved, shipping = _SCORE_WEIGHTS
+        total = reply * responsiveness + saved * thrift + shipping * shipped
+        return max(0.0, min(10.0, total))
+
+    @property
     def agents(self) -> Sequence[AgentView]:
         """Return the lead agents, in spawn order."""
         return self._agents
+
+    def waiting_for_permission(self) -> tuple[AgentView, ...]:
+        """Return the agents with an open permission prompt, oldest first.
+
+        Returns:
+            The agents, in the order their prompts opened.
+        """
+        waiting = [agent for agent in self._agents if agent.prompt is not None]
+        waiting.sort(key=lambda agent: agent.ask_from)
+        return tuple(waiting)
 
     @property
     def interns(self) -> Sequence[InternView]:
@@ -536,6 +826,7 @@ class Sim:
             spawn_offset=self.rng.uniform(0, 150) if quiet else self._run_time,
             verb=self.rng.choice(SPINNER_VERBS),
         )
+        agent.context = self._aside_rng.uniform(*_CONTEXT_START) * _CONTEXT_WINDOW
         self._policies[agent.name] = self._policy_factory()
         self._write_todos(agent)
         agent.idle_target = self.rng.uniform(_MIN_IDLE, _MAX_IDLE)
@@ -559,6 +850,11 @@ class Sim:
         self.events.publish(Report(who, text))
 
     def _show(self, agent: Agent, line: LogLine) -> None:
+        if line.kind == "diff":
+            if line.label == "+":
+                self._lines_added += 1
+            elif line.label == "-":
+                self._lines_removed += 1
         agent.log.append(line)
         self.events.publish(LineShown(agent, line))
 
@@ -600,6 +896,8 @@ class Sim:
         self._is_rushed = True
         self.report(self.orchestrator, "wrapping up. tell everyone to commit.")
         for agent in self._agents:
+            agent.compact_until = None
+            self._drop_prompt(agent, is_ignored=True)
             if not agent.is_done and agent.finish_at is None:
                 agent.finish_at = self.now + self.rng.uniform(0.6, 4.5)
 
@@ -614,6 +912,9 @@ class Sim:
         Raises:
             LarpError: If ``agent`` is not one of :attr:`agents`, a question is
                 already open, or shipping has started.
+
+        An open permission prompt is approved and a running compaction is
+        finished before the question opens.
         """
         agent = self._resolve(agent)
         if self._is_ship_started:
@@ -622,6 +923,11 @@ class Sim:
         if self._question is not None:
             message = f"a question is already open ({self._question[1].key!r})"
             raise LarpError(message)
+        if agent.prompt is not None:
+            agent.approved.add(agent.prompt.argument.split()[0])
+            self._drop_prompt(agent, is_ignored=True)
+        if agent.compact_until is not None:
+            self._end_compaction(agent)
         self._question = (agent, question)
         self.events.publish(QuestionAsked(agent, question))
 
@@ -666,6 +972,134 @@ class Sim:
         self.events.publish(QuestionAnswered(agent, question, option))
         return option
 
+    # ---- permission prompts ------------------------------------------------------
+    def approve(self, agent: AgentView, choice: int) -> None:
+        """Answer an agent's open permission prompt.
+
+        Args:
+            agent: One of :attr:`agents`, with a prompt open.
+            choice: 0 for "Yes", 1 for "Yes, and don't ask again" (the agent
+                stops asking for that command), 2 for "No" (the command is
+                skipped and the agent carries on with other work).
+
+        Raises:
+            LarpError: If ``agent`` is not one of :attr:`agents`, it has no open
+                prompt, or ``choice`` is not 0, 1 or 2.
+        """
+        agent = self._resolve(agent)
+        prompt = agent.prompt
+        if prompt is None:
+            message = "no open permission prompt"
+            raise LarpError(message)
+        if not 0 <= choice < _PERMISSION_CHOICES:
+            message = f"choice must be 0, 1 or 2, not {choice}"
+            raise LarpError(message)
+        self._drop_prompt(agent, is_ignored=False)
+        if choice == 0:
+            agent.allowed = agent.queue[0] if agent.queue else None
+        elif choice == 1:
+            agent.approved.add(prompt.argument.split()[0])
+        else:
+            if agent.queue:
+                agent.queue.popleft()
+            while agent.queue and agent.queue[0][0].kind not in {"tool", "quip"}:
+                agent.queue.popleft()
+            note = (
+                f"You rejected {prompt.tool}({prompt.argument}). Trying something else."
+            )
+            self._show(agent, LogLine("note", note))
+            agent.last_active = self.now
+
+    def _drop_prompt(self, agent: Agent, *, is_ignored: bool) -> None:
+        """Close an agent's open prompt and, in manager mode, score the wait."""
+        if agent.prompt is None:
+            return
+        if self._manager and agent.is_scored:
+            wait = self.now - agent.ask_from
+            self._responses.append(0.0 if is_ignored else math.exp(-wait / _PATIENCE))
+        agent.prompt = None
+
+    # ---- manager pings -----------------------------------------------------------
+    def answer_ping(self, index: int) -> None:
+        """Answer one of your manager's pings, which removes it.
+
+        Args:
+            index: Which ping in :attr:`pings`, from 0.
+
+        Raises:
+            LarpError: If there is no ping at ``index``.
+        """
+        if not 0 <= index < len(self._pings):
+            message = f"no ping {index}; there are {len(self._pings)}"
+            raise LarpError(message)
+        state = self._pings.pop(index)
+        wait = self.now - state.ping.asked_at
+        self._responses.append(math.exp(-wait / _PATIENCE))
+
+    def _step_manager(self) -> None:
+        """Escalate unanswered pings and, now and then, send a new one.
+
+        Your manager goes quiet once shipping has started.
+        """
+        if self._is_ship_started:
+            return
+        rng = self._manager_rng
+        for state in self._pings:
+            if (
+                self.now >= state.escalate_at
+                and state.ping.level < len(_PINGS[state.topic]) - 1
+            ):
+                level = state.ping.level + 1
+                state.ping = replace(
+                    state.ping, level=level, text=_PINGS[state.topic][level]
+                )
+                state.escalate_at = self.now + _PING_ESCALATION_SECONDS
+        if self.now < self._next_ping_at:
+            return
+        if len(self._pings) >= _MAX_PINGS:
+            self._next_ping_at = self.now + rng.uniform(*_NEXT_PING)
+        else:
+            taken = {state.topic for state in self._pings}
+            topic = rng.choice([i for i in range(len(_PINGS)) if i not in taken])
+            ping = ManagerPing(_PINGS[topic][0], 0, self.now)
+            self._pings.append(
+                _PingState(ping, topic, self.now + _PING_ESCALATION_SECONDS)
+            )
+            self._next_ping_at = self.now + rng.uniform(*_NEXT_PING)
+
+    # ---- the budget ----------------------------------------------------------------
+    def _step_budget(self) -> None:
+        """Once over budget, lay off the biggest spender every few seconds."""
+        if self._budget is None or self.cost <= self._budget:
+            return
+        if self._next_layoff_at is None:
+            self._next_layoff_at = self.now + _LAYOFF_SECONDS
+        if self.now < self._next_layoff_at:
+            return
+        running = [agent for agent in self._agents if not agent.is_done]
+        asker = None if self._question is None else self._question[0]
+        candidates = [agent for agent in running if agent is not asker]
+        if len(running) <= _MIN_STAFF or not candidates:
+            return
+        self._lay_off(max(candidates, key=lambda agent: agent.tokens))
+        self._next_layoff_at = self.now + _LAYOFF_SECONDS
+
+    def _lay_off(self, agent: Agent) -> None:
+        elapsed = self.elapsed(agent)
+        self._drop_prompt(agent, is_ignored=True)
+        agent.queue.clear()
+        agent.compact_until = None
+        # their unfinished work is dropped, so it cannot block convergence
+        del agent.todos[agent.todos_done :]
+        agent.is_laid_off = True
+        agent.is_done = True
+        agent.frozen_elapsed = elapsed
+        agent.last_active = self.now
+        self._show(agent, LogLine("note", _SEVERANCE[self._layoffs % len(_SEVERANCE)]))
+        self._layoffs += 1
+        self.report(self.orchestrator, f"{agent.name} laid off: over budget")
+        self.events.publish(AgentLaidOff(agent))
+
     # ---- the tick ------------------------------------------------------------
     def idle(self, dt: float) -> None:
         """Run the header clock without doing any work.
@@ -685,13 +1119,17 @@ class Sim:
         self.now += dt
         if self.is_all_done:
             return
+        self._active_now = self.now
         self._run_time += dt
+        if self._manager:
+            self._step_manager()
         boost = (1 + self.energy) * self.activity
         self.energy = max(0.0, self.energy - dt * (2 + self.energy * 0.6))
         asker = None if self._question is None else self._question[0]
         for agent in self._agents:
             if not agent.is_done and agent is not asker:
                 self._tick_agent(agent, dt, boost)
+        self._step_budget()
         if self.running == 0:
             self._stop_interns()
             return
@@ -720,14 +1158,28 @@ class Sim:
             if not intern.is_done:
                 intern.is_done, intern.frozen_elapsed = True, self._run_time
 
+    @staticmethod
+    def _bill(agent: Agent, gained: float) -> None:
+        """Charge an agent's tokens, and its context unless it is compacting."""
+        agent.tokens += gained
+        if agent.compact_until is None:
+            agent.context += gained
+
     def _tick_agent(self, agent: Agent, dt: float, boost: float) -> None:
         rng = self.rng
         hurry = 1 if agent.finish_at is None else 4
-        agent.tokens += _AGENT_TOKENS_PER_SECOND * dt * boost
+        gained = _AGENT_TOKENS_PER_SECOND * dt * boost
+        self._bill(agent, gained)
+        if agent.prompt is not None and self._is_waiting_for_you():
+            return  # blocked on you: only the token bill runs
         agent.work += dt * boost
         if self._advance_todos(agent):
             return
+        if self._step_compaction(agent) or self._step_permission(agent):
+            return
         if agent.queue and rng.random() < dt * 9 * boost * hurry:
+            if self._ask_permission(agent):
+                return
             chunk = agent.queue.popleft()
             for line in chunk:
                 self._show(agent, line)
@@ -746,6 +1198,109 @@ class Sim:
                     self._emit(agent)
         if rng.random() < dt * 0.08:
             agent.verb = rng.choice(SPINNER_VERBS)
+
+    def _step_compaction(self, agent: Agent) -> bool:
+        """Start, hold, or end an agent's auto-compaction.
+
+        Returns:
+            Whether the agent is compacting and does nothing else this tick.
+        """
+        if agent.compact_until is not None:
+            if self.now >= agent.compact_until:
+                self._end_compaction(agent)
+            return True
+        if (
+            agent.context >= _CONTEXT_WINDOW
+            and agent.finish_at is None
+            and agent.prompt is None
+            and (not agent.queue or agent.queue[0][0].kind in {"tool", "quip"})
+        ):
+            agent.compact_until = self.now + self._aside_rng.uniform(*_COMPACT_SECONDS)
+            return True
+        return False
+
+    def _is_waiting_for_you(self) -> bool:
+        """Return whether permission prompts wait for you (manager mode, pre-ship)."""
+        return self._manager and not self._is_ship_started
+
+    def _step_permission(self, agent: Agent) -> bool:
+        """Hold an open permission prompt, or approve it when its time is up.
+
+        Returns:
+            Whether a prompt is open and the agent does nothing else this tick.
+        """
+        prompt = agent.prompt
+        if prompt is None:
+            return False
+        if self._is_waiting_for_you():
+            return True  # it waits for you, and the bill runs
+        if self.now >= agent.ask_until:
+            agent.approved.add(prompt.argument.split()[0])
+            agent.prompt = None
+            return False
+        span = agent.ask_until - agent.ask_from
+        if prompt.cursor == 0 and self.now - agent.ask_from >= _PERMISSION_DRIFT * span:
+            agent.prompt = replace(prompt, cursor=1)
+        return True
+
+    def _ask_permission(self, agent: Agent) -> bool:
+        """Open a permission prompt if the next chunk is a risky or unlucky command.
+
+        Returns:
+            Whether a prompt was opened and the chunk is held back.
+        """
+        chunk = agent.queue[0]
+        if chunk is agent.allowed:
+            agent.allowed = None
+            return False
+        if (
+            agent.is_done
+            or agent.finish_at is not None
+            or agent.compact_until is not None
+            or len(chunk) != 1
+            or chunk[0].kind != "tool"
+            or chunk[0].label != "Bash"
+        ):
+            return False
+        words = chunk[0].text.split()
+        if not words or words[0] in agent.approved:
+            return False
+        rng = self._aside_rng
+        chance = _MANAGER_PERMISSION_CHANCE if self._manager else _PERMISSION_CHANCE
+        if not _is_risky(words) and rng.random() >= chance:
+            return False
+        options = (
+            "Yes",
+            f"Yes, and don't ask again for {words[0]} commands",
+            "No, and tell Claude what to do differently (esc)",
+        )
+        agent.prompt = PermissionPrompt("Bash", chunk[0].text, options)
+        agent.ask_from = self.now
+        agent.ask_until = self.now + rng.uniform(*_PERMISSION_SECONDS)
+        agent.is_scored = self._is_waiting_for_you()
+        return True
+
+    def _end_compaction(self, agent: Agent) -> None:
+        total = len(agent.todos)
+        done = agent.todos_done
+        current = agent.todos[min(done, total - 1)].text
+        self._show(
+            agent, LogLine("note", "Conversation compacted · ctrl+o for history")
+        )
+        self._show(
+            agent,
+            LogLine(
+                "result",
+                f"Summary: {done} of {total} todos done; next: {current}",
+                "dim",
+            ),
+        )
+        self._compactions += 1
+        agent.context = (
+            self._aside_rng.uniform(*_CONTEXT_AFTER_COMPACT) * _CONTEXT_WINDOW
+        )
+        agent.compact_until = None
+        agent.last_active = self.now
 
     # ---- content -------------------------------------------------------------
     def _grammar_for(self, agent: Agent) -> Grammar:
@@ -911,7 +1466,7 @@ class Sim:
             if self._interns or all(line.label != "Task" for line in lines):
                 break
         else:
-            lines = [line for line in lines if line.label != "Task"]
+            lines = _without_tasks(lines)
         queue.extend(self._chunk(as_transcript(lines)))
         if agent.is_todo_update_due:
             agent.is_todo_update_due = False
@@ -934,6 +1489,7 @@ class Sim:
         chunks: list[tuple[LogLine, ...]] = []
         body: list[LogLine] = []
         shell = False
+        is_task = False
 
         def close() -> None:
             if not body:
@@ -951,15 +1507,17 @@ class Sim:
                 close()
                 chunks.append((line,))
                 shell = line.kind == "tool" and line.label == "Bash"
+                is_task = line.kind == "tool" and line.label == "Task"
+            elif is_task:
+                chunks.append((line,))
             else:
                 body.append(line)
         close()
         return chunks
 
     def _finish(self, agent: Agent) -> None:
-        is_dangling = agent.log and agent.log[-1].kind == "tool" and agent.queue
-        if is_dangling and agent.queue[0][0].kind not in {"tool", "quip"}:
-            # never end the panel on a tool line with no output
+        # never end the panel on a tool line with no output, or inside a Task
+        while agent.queue and agent.queue[0][0].kind not in {"tool", "quip"}:
             for line in agent.queue.popleft():
                 self._show(agent, line)
         grammar = self._grammar_for(agent)
@@ -972,6 +1530,8 @@ class Sim:
         )
         agent.last_active = self.now
         agent.frozen_elapsed = self.elapsed(agent)
+        agent.compact_until = None
+        self._drop_prompt(agent, is_ignored=True)
         agent.is_done = True
         self._show(agent, LogLine("quip", final))
         self._show(agent, LogLine("done", f"✓ {agent.area} done · {agent.calls} calls"))
@@ -1001,41 +1561,19 @@ class Sim:
             intern.until = self.now + rng.uniform(2, 9)
 
 
+def _without_tasks(lines: list[LogLine]) -> list[LogLine]:
+    kept: list[LogLine] = []
+    is_inside = False
+    for line in lines:
+        if line.kind in {"tool", "quip"}:
+            is_inside = line.kind == "tool" and line.label == "Task"
+        if not is_inside:
+            kept.append(line)
+    return kept
+
+
 def _lower_first(text: str) -> str:
     first_word = text.split(" ", 1)[0]
     if any(char.isupper() for char in first_word[1:]) or re.match(r"I\b", text):
         return text
     return text[:1].lower() + text[1:]
-
-
-def format_duration(seconds: float) -> str:
-    """Format seconds the way agent dashboards do.
-
-    Args:
-        seconds: A duration.
-
-    Returns:
-        ``"42s"``, ``"3m 7s"``, or ``"1h 12m"``.
-    """
-    whole = int(seconds)
-    hours, remainder = divmod(whole, 3600)
-    minutes, secs = divmod(remainder, 60)
-    if hours:
-        return f"{hours}h {minutes}m"
-    return f"{minutes}m {secs}s" if minutes else f"{secs}s"
-
-
-def format_tokens(count: float) -> str:
-    """Format a token count compactly.
-
-    Args:
-        count: A number of tokens.
-
-    Returns:
-        ``"950"``, ``"12.3k"``, or ``"1.24M"``.
-    """
-    if count >= 1_000_000:  # noqa: PLR2004 - one million is the unit boundary
-        return f"{count / 1_000_000:.2f}M"
-    if count >= 1_000:  # noqa: PLR2004 - one thousand is the unit boundary
-        return f"{count / 1_000:.1f}k"
-    return str(int(count))

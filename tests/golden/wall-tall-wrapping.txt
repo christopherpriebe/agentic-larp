@@ -1,44 +1,44 @@
 ❯ orion  ship to prod on a friday ───────────────────────────────────────────────────────────── ✢ wrapping up 6 · 8m 22s · ↓ 651.9k · $20.54
-maestro-1  routes.rs: paged nobody.                                                                                                         
-maestro-2  0042.sql: cache hit rate 100%.                                                                                                   
+maestro-1  server.rs: rollback plan: vibes.                                                                                                 
+maestro-2  0042.sql: p99 down to 4ms.                                                                                                       
 orion      wrapping up. tell everyone to commit.                                                                                            
 ╭─  · maestro-1 · api · 0/4  ────────────────╮╭─  ✶ maestro-2 · db · 0/4  ──────────────────╮╭─  ✢ maestro-3 · cache · 0/3  ───────────────╮
-│ ● Bash(git restore --staged api/server.rs) ││ ● Bash(kubectl logs deploy/db --tail=31)    ││       104 + let queue = retries()?;         │
-│   ⎿  (No content)                          ││   ⎿  WARN  db: retrying cache (attempt 1/5) ││       105 + impl Canary for Retries {       │
-│                                            ││      WARN  db: retrying canary (attempt 5/… ││                                             │
-│ ● Rollback plan: vibes.                    ││                                             ││ ● Bash(gh issue view 1093)                  │
-│                                            ││ ● p99 down to 4ms.                          ││   ⎿  title:    cache: canary breaks on emp… │
-│ ● Bash(cargo clippy --all-targets)         ││                                             ││      state:    OPEN                         │
-│   ⎿  Error: Exit code 1                    ││ ● Update(migrations/0042.sql)               ││      labels:   bug, p1                      │
-│      test shard::pool_fails ... FAILED     ││   ⎿  Updated migrations/0042.sql with 1 ad… ││                                             │
-│                                            ││        63 + fn timeout<'a>(input: &'a str)… ││ ● Update(cache.rs)                          │
-│ ● Fixing.                                  ││                                             ││   ⎿  Updated cache.rs with 2 additions      │
-│                                            ││ ● Bash(cargo check)                         ││       109 + match timeout { Some(v) => v, … │
-│ ● Bash(cargo clippy --all-targets)         ││   ⎿      Checking db v0.1.0 (/app)          ││       110 + #[test] fn latency_works() { a… │
-│   ⎿  running 31 tests                      ││          Finished `dev` profile target(s) … ││                                             │
-│                                            ││                                             ││ ● Bash(ps aux | grep -v grep | grep cache)  │
-│ ● Paged nobody.                            ││ ● Bash(git add migrations/0042.sql)         ││   ⎿  dev  20418  2.1  0.2  node --latency   │
+│   ⎿  [perf/api-timeout e1a4d8] wip         ││ ● Update(migrations/0042.sql)               ││      … +24 lines (ctrl+o to expand)         │
+│       4 files changed, 17 insertions(+), … ││   ⎿  Updated migrations/0042.sql with 1 ad… ││                                             │
+│                                            ││        54 + match pager { Some(v) => v, No… ││ ● Bash(curl -si -X POST localhost:9090/api… │
+│ ● Bumped replicas to 64.                   ││                                             ││   ⎿  HTTP/1.1 422 Unprocessable Entity      │
+│                                            ││ ● Bash(cargo test)                          ││      content-type: application/json         │
+│ ● Bash(git restore --staged api/server.rs) ││   ⎿  ✓ all checks passed                    ││                                             │
+│   ⎿  (No content)                          ││      … +52 lines (ctrl+o to expand)         ││ ● Update(cache.rs)                          │
+│                                            ││                                             ││   ⎿  Updated cache.rs with 2 additions      │
+│ ● Rollback plan: vibes.                    ││ ● Bash(kubectl logs deploy/db --tail=31)    ││       109 + match timeout { Some(v) => v, … │
+│                                            ││   ⎿  WARN  db: retrying cache (attempt 1/5) ││       110 + #[test] fn latency_works() { a… │
+│ ● Update(api/routes.rs)                    ││      WARN  db: retrying canary (attempt 5/… ││                                             │
+│   ⎿  Updated api/routes.rs with 1 additio… ││                                             ││ ● Write(redis.conf)                         │
+│        40 + fn friday() -> Queue {         ││ ● p99 down to 4ms.                          ││   ⎿  Wrote 4 lines to redis.conf            │
+│        40 - let retries = latency()?;      ││                                             ││         1   latency.clone()                 │
 ╰─  6m 14s · ↓ 48.5k · Committing…  ─────────╯╰─  6m 52s · ↓ 40.4k · Committing…  ──────────╯╰─  6m 15s · ↓ 82.3k · Committing…  ──────────╯
 ╭─  · maestro-4 · auth · 0/4  ───────────────╮╭─  ✳ maestro-5 · cdn · 0/5  ─────────────────╮╭─  ✶ maestro-6 · ci · 0/4  ──────────────────╮
-│ ● Bash(cargo flamegraph --bin auth)        ││ ● CI is green. Do not ask how.              ││ ● Bash(chmod +x scripts/ci.sh && ./scripts… │
-│   ⎿  Compiling auth v0.1.0 (/app)          ││                                             ││   ⎿  ci: ok (342ms)                         │
-│                                            ││ ● Bash(terraform apply -auto-approve)       ││                                             │
-│ ● Bash(git add auth.rs && git commit -m "… ││   ⎿  Error: Exit code 101                   ││ ● Bash(cargo tree -i retries)               │
-│   ⎿  [dev-auth 1a3f4b] perf(auth): cache … ││      thread 'main' panicked at src/cdn.yam… ││   ⎿  uptime v3.3.0 used by 2 crates         │
-│       3 files changed, 128 insertions(+),… ││      called `Option::unwrap()` on a `None`… ││                                             │
-│      … +65 lines (ctrl+o to expand)        ││                                             ││ ● Bumped replicas to 64.                    │
-│                                            ││ ● Retrying.                                 ││                                             │
-│ ● Migrations look fine (probably).         ││                                             ││ ● Bash(curl -si -X POST localhost:6379/api… │
-│                                            ││ ● Bash(cargo nextest run)                   ││   ⎿  HTTP/1.1 422 Unprocessable Entity      │
-│ ● Bash(cargo test --release)               ││   ⎿       Summary [   0.04s] 96 tests run:… ││      content-type: application/json         │
-│   ⎿  test queue::pager_roundtrips ... ok   ││      … +112 lines (ctrl+o to expand)        ││                                             │
-│      test result: ok. 24 passed; 0 failed  ││                                             ││ ● p99 down to 4ms.                          │
-│                                            ││ ● Added retries. Lots of retries.           ││                                             │
-│ ● Disabled the flaky test.                 ││                                             ││ ● Update(.github/workflows/ci.yml)          │
+│ ● Update(jwt.rs)                           ││   ⎿  [chore/bump-latency 6a1a3e] chore: bu… ││ ● Bash(cargo flamegraph --bin ci)           │
+│   ⎿  Updated jwt.rs with 3 additions       ││       1 file changed, 12 insertions(+), 1 … ││   ⎿       Running `target/debug/ci`         │
+│       201 + cache.clone()                  ││      … +95 lines (ctrl+o to expand)         ││                                             │
+│       202 + const FRIDAY: u32 = 3;         ││                                             ││ ● Bash(chmod +x scripts/ci.sh && ./scripts… │
+│       203 + canary.clone()                 ││ ● Bash(git push)                            ││   ⎿  ci: ok (342ms)                         │
+│                                            ││   ⎿  To github.com:acme/monorepo.git        ││                                             │
+│ ● Bash(git stash && git pull --rebase ori… ││         2ad96e..f9e4a4  perf/cdn-timeout -… ││ ● Bash(cargo tree -i retries)               │
+│   ⎿  Saved working directory and index st… ││                                             ││   ⎿  uptime v3.3.0 used by 2 crates         │
+│      Successfully rebased and updated ref… ││ ● p99 down to 4ms.                          ││                                             │
+│      … +116 lines (ctrl+o to expand)       ││                                             ││ ● Bumped replicas to 64.                    │
+│                                            ││ ● Update(cdn.yaml)                          ││                                             │
+│ ● CI is green. Do not ask how.             ││   ⎿  Updated cdn.yaml with 3 additions      ││ ● Update(flaky_test.rs)                     │
+│                                            ││       189 + async fn replicas(client: &Cli… ││   ⎿  Updated flaky_test.rs with 2 additions │
+│ ● Bash(cargo test pool -- --nocapture)     ││       190 + pub trait Replicas { fn rollba… ││       184 + use std::sync::{Arc, Mutex};    │
+│   ⎿  ✓ all checks passed                   ││       191 + pager.clone()                   ││       185 + fn rollback() -> Canary {       │
 ╰─  8m 21s · ↓ 75.5k · Committing…  ─────────╯╰─  8m 7s · ↓ 89.6k · Committing…  ───────────╯╰─  7m 45s · ↓ 40.5k · Committing…  ──────────╯
  intern ×16  ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 intern-01 ✢     intern-02 ·     intern-03 ✢     intern-04 ✳     intern-05 ✶     intern-06 ✻    intern-07 ✽    intern-08 ✓    intern-09 ✶    
-+ pager.rs      read values.ya… + main.tf       edit values.ya… edit schema.rs  edit schema.rs read auth.rs   ✓ 8m 18s       + main.tf      
+edit jwt.rs     ~ runbook.md    edit jwt.rs     flaky_test.rs   edit redis.conf flaky_test.rs  ~ pager.rs     ✓ 8m 18s       0042.sql       
 intern-10 ✢     intern-11 ✓     intern-12 ✓     intern-13 ✓     intern-14 ✓     intern-15 ✓    intern-16 ✽                                  
-edit jwt.rs     ✓ 6m 46s        ✓ 7m 59s        ✓ 7m 3s         ✓ 7m 20s        ✓ 7m 54s       read runbook.…                               
-❯                                                                                                                    6/6 running · 749 calls
++ runbook.md    ✓ 6m 46s        ✓ 7m 59s        ✓ 7m 3s         ✓ 7m 20s        ✓ 7m 54s       read auth.rs                                 
+❯                                                                                                                    6/6 running · 737 calls
+◆ maestro · 44% context left · $20.54 · 8m 22s                                                                                              

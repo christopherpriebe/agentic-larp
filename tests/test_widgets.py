@@ -71,7 +71,7 @@ class Tag:
 
 
 def test_regions_are_the_four_parts_of_the_wall() -> None:
-    assert REGIONS == ("header", "swarm", "question", "footer", "panel")
+    assert REGIONS == ("header", "swarm", "question", "manager", "footer", "panel")
     assert set(widget_registry()) >= set(REGIONS)
 
 
@@ -96,7 +96,7 @@ def test_a_header_widget_replaces_only_the_header() -> None:
     assert sim.orchestrator not in lines[0]
     for agent in sim.agents:
         assert agent.name in text
-    assert "Message" in lines[-1]
+    assert "Message" in lines[-2]  # the prompt row, above the status line
 
 
 def test_a_panel_widget_draws_every_agent() -> None:
@@ -178,7 +178,8 @@ def test_the_built_in_widgets_are_public_and_wrappable() -> None:
     wall = Wall(
         sim, make_console(), widgets={**widget_registry(), "footer": LoudFooter}
     )
-    assert screen(wall)[-1].startswith("LOUD 140")
+    footer = screen(wall)[-2:]  # the footer region is two rows
+    assert any(row.startswith("LOUD 140") for row in footer)
     defaults = widget_registry()
     assert defaults["header"] is HeaderWidget
     assert defaults["swarm"] is SwarmWidget

@@ -82,6 +82,7 @@ class Wall:
         self._header = self._build_region(factories, "header")
         self._swarm = self._build_region(factories, "swarm")
         self._question = self._build_region(factories, "question")
+        self._manager = self._build_region(factories, "manager")
         self._footer = self._build_region(factories, "footer")
         panel = factories["panel"](self)
         if not isinstance(panel, PanelWidget):
@@ -258,6 +259,8 @@ class Wall:
         question_rows = _clamp(
             self._question.height(width, left - swarm_rows), left - swarm_rows
         )
+        room = left - swarm_rows - question_rows
+        manager_rows = _clamp(self._manager.height(width, room), room)
 
         layout = Layout()
         parts = []
@@ -268,6 +271,8 @@ class Wall:
             parts.append(Layout(swarm.render(width), size=swarm_rows))
         if question_rows:
             parts.append(Layout(self._question.render(width), size=question_rows))
+        if manager_rows:
+            parts.append(Layout(self._manager.render(width), size=manager_rows))
         if footer_rows:
             parts.append(Layout(footer.render(width), size=footer_rows))
         layout.split_column(*parts)

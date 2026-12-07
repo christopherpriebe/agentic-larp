@@ -213,6 +213,8 @@ def test_builtin_packs_keep_their_apps() -> None:
         "thoughtleader": "thoughtleader",
         "clipfarm": "clipfarm",
         "matchmaker": "matchmaker",
+        "agi": "leaderboard",
+        "microservices": "servicemesh",
     }
 
 

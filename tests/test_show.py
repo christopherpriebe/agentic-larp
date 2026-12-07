@@ -255,7 +255,7 @@ def test_auto_ships_and_launches_by_itself(console: Console) -> None:
 
 
 def footer_text(console: Console, screen: Wall | ScreenStage) -> str:
-    return screen_text(console, screen).splitlines()[-1]
+    return screen_text(console, screen).splitlines()[-2]  # the prompt row
 
 
 def test_empty_prompt_says_who_you_are_talking_to(console: Console) -> None:

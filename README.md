@@ -49,6 +49,7 @@ Then, while it runs:
 | anything else ⏎ | the orchestrator "routes" it. The agents are on it. |
 | `1`–`4`, `↑`/`↓` ⏎ | answers an agent's question; esc takes the recommendation, like everyone does |
 | esc, or `q` ⏎ | dismisses the agents |
+| `1`–`3` (with `--manager`) | answers the oldest permission prompt; `1`–`4` answer your manager's ping with that number when no prompt takes the key. On an empty message line a digit 1–9 is never typed |
 
 ## What you get
 
@@ -61,11 +62,19 @@ Then, while it runs:
 - **Agents that ask you things.** Mid-run, an agent pauses with a multiple-choice
   question. Your answer can add todos, spawn agents, or decide how the story
   ends.
-- **Eleven payoff apps.** Ship, and you get a ringing phone, a stock that only
+- **Thirteen payoff apps.** Ship, and you get a ringing phone, a stock that only
   goes up, a hacking montage, a memecoin launch, a viral thought-leadership post
-  that writes itself, and more.
+  that writes itself, an eval leaderboard you top at 104%, a monolith that
+  splits into 400 services, and more.
 - **Failing on purpose.** Any app can break and melt down: glitching frames, an
   error cascade, a fake kernel panic or blue screen, and a "jk".
+- **Manager mode.** `--manager`: permission prompts no longer approve
+  themselves, so a blocked agent stops working (only its token bill runs); your
+  manager pings you for an ETA and gets angrier; and the receipt gives you a 10x
+  rating. After "ship it" prompts approve themselves and your manager goes
+  quiet; demo mode answers prompts and pings for you. With `--forever` nothing
+  converges, so the rating tops out at 7.0. `--budget DOLLARS` lays agents off,
+  biggest spender first, once the bill passes it.
 - **Endless mode.** `--forever`: the agents keep discovering scope creep and
   never finish. Very realistic.
 - **Grids and spotlights.** `--grid 3x2` pins six feeds and rotates the rest of
@@ -92,6 +101,8 @@ cats"` puts the agents to work on `cats.ts` and `Uber.tsx`.
 | `thoughtleader` | `hook_v12_final.md`, `the_barista_story.md` | **thoughtleader**: a post that writes itself, one sentence per line. Agree? |
 | `clipfarm` | `transcript_3h14m.txt`, `clip_912.mp4.md` | **clipfarm**: one 3-hour podcast becomes 912 vertical clips with one idea |
 | `matchmaker` | `simulate_us.py`, `compatibility.py`, `expiry_timer.py` | **matchmaker**: the system assigns your match, and when it expires |
+| `agi` | `consciousness.py`, `alignment.md`, `benchmarks.py` | **leaderboard**: an eval leaderboard where your model scores 104% on everything |
+| `microservices` | `gateway.ts`, `billing-service.ts`, `istio.yaml` | **servicemesh**: a monolith splits into 400 services serving 1 user |
 | `generic` | whatever you typed | deploy or stonks |
 
 `larp --list` shows every scenario, app, toolchain and policy, including the
@@ -107,12 +118,25 @@ larp --play hacker                  # skip the agents, go straight to the app
 larp --grid 3x2 -n 20               # six feeds, a spotlight rotates through 20 agents
 larp --length 40                    # converge in about 40s (default 20)
 larp --forever                      # never converge: scope creep, forever
+larp --manager --budget 50          # approve prompts, answer your manager, stay under $50
 larp --flag ending=meltdown         # the payoff app breaks, then melts down (jk)
 larp --then "cmatrix"               # after shipping, run any real command
 larp --auto 8                       # ship by itself after 8s (for screen recordings)
 larp --lead-model fable --intern-model sonnet   # pick the names on the panels
 larp --pack ./zebra.toml -s zebra   # your own scenario pack
+larp --repo                         # fake work on this repo: real paths, lines and branch (read-only)
+larp --record run.cast              # record the run as an asciinema cast
+larp --no-receipt                   # skip the card of totals printed after shipping
+larp --screensaver                  # shows and apps on a loop until you press a key
 ```
+
+After shipping, `larp` prints a receipt: tool calls, tokens, cost, todos, lines
+changed, compactions, wall time and a fake `PR #`. It is plain text when piped.
+`--record FILE.cast` writes everything `larp` draws as an
+[asciinema](https://asciinema.org/) v2 cast (play it with `asciinema play`), with
+`--play` too. `--screensaver` needs a terminal and cannot be combined with
+`--play`; any printable key, arrow, enter or esc leaves. See `docs/usage.md`
+for the flags it refuses.
 
 More knobs: `-n` lead agents (default: whatever fits your terminal), `-i`
 interns (0 hides them), `--speed` how fast they work, `--policy` how they pick
@@ -174,7 +198,8 @@ final = ["Zebra shipped."]
 The base grammar does the heavy lifting (edits, builds that fail and recover,
 greps, delegation to interns); your pack mostly brings vocabulary. Packs can
 inherit from each other and from the `cpp`, `python`, `rust` and `typescript`
-toolchains. The full reference is in **[Writing packs](https://github.com/christopherpriebe/agentic-larp/blob/dev/docs/packs.md)**.
+toolchains. `larp --new-pack zebra` writes a starter like this one to `./zebra.toml`.
+The full reference is in **[Writing packs](https://github.com/christopherpriebe/agentic-larp/blob/dev/docs/packs.md)**.
 
 **Write a plugin.** Apps, wall widgets, stages and choice policies are
 entry-point plugins. A new payoff app is a screen with `render`, `on_key` and
@@ -185,7 +210,8 @@ entry-point plugins. A new payoff app is a screen with `render`, `on_key` and
 counter = "my_package.counter:APP"
 ```
 
-Then `larp --play counter`. Plugins also get a typed event bus (`TodoDone`,
+Then `larp --play counter`. `larp --new-app NAME` writes a whole plugin
+package to start from (see `examples/hello`). Plugins also get a typed event bus (`TodoDone`,
 `QuestionAsked`, `ShipStarted`, ...) and a meltdown library so your app can
 fail as spectacularly as the built-ins. See
 **[Extending agentic-larp](https://github.com/christopherpriebe/agentic-larp/blob/dev/docs/extending.md)**.
@@ -239,6 +265,10 @@ MIT. See [LICENSE](https://github.com/christopherpriebe/agentic-larp/blob/dev/LI
 
 All of the code in this repository is generated with
 [Claude Code](https://claude.com/claude-code), working under the direction of
-Christopher Priebe. Every commit credits Claude as a co-author. Every change
-still passes the same gate (lint, type check, tests on every supported Python,
-coverage), and any defect is the maintainer's to fix.
+Christopher Priebe, who decides what gets built and takes full responsibility
+for all of it. Not every change is reviewed line by line, and the git history
+says which ones were: a change the maintainer reviewed is committed under the
+maintainer's name with a `Co-Authored-By: Claude` trailer, and a change made
+unattended (`/autopilot`) has Claude as its only author. Every change passes
+the same gate (lint, type check, tests on every supported Python, coverage),
+and any defect is the maintainer's to fix.

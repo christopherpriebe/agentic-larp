@@ -4,7 +4,7 @@ import argparse
 import math
 import random
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib.metadata import version
 from pathlib import Path
 from typing import cast
@@ -12,8 +12,8 @@ from typing import cast
 from rich.console import Console
 from rich.markup import escape
 
-from agentic_larp._draw import PANEL_MIN_HEIGHT
 from agentic_larp._errors import GrammarError, LarpError
+from agentic_larp._fit import fit_agents
 from agentic_larp._flow import (
     FLOW,
     STAGE_ENTRY_POINT_GROUP,
@@ -37,10 +37,14 @@ from agentic_larp._policies import (
     ChoicePolicy,
     policy_registry,
 )
+from agentic_larp._record import Recorder, begin_recording
+from agentic_larp._repo import probe_repo, repo_scenario
+from agentic_larp._scaffold import ScaffoldError, write_app, write_pack
 from agentic_larp._scenarios import pick_scenario
+from agentic_larp._screensaver import run_screensaver
 from agentic_larp._sim import RunMode, Sim, SwarmSettings
 from agentic_larp._stages import LaunchStage, describe_unknown_app
-from agentic_larp._wall import PANEL_MIN_WIDTH, Wall
+from agentic_larp._wall import Wall
 from agentic_larp._widgets import (
     WIDGET_ENTRY_POINT_GROUP,
     PanelWidget,
@@ -51,9 +55,6 @@ from agentic_larp.apps import APP_ENTRY_POINT_GROUP, App, app_registry
 from agentic_larp.meltdown import check_ending
 
 _NON_INTERACTIVE_AUTO = 6.0
-_MAX_AGENTS = 12
-_CHROME_ROWS = 6
-_SWARM_ROWS = 5
 _INTERRUPTED = 130
 _BAD_PACK = 2
 _BAD_FLAG = 2
@@ -83,6 +84,10 @@ def _parse_delay(text: str) -> float:
 
 
 def _parse_length(text: str) -> float:
+    return _parse_speed(text)
+
+
+def _parse_budget(text: str) -> float:
     return _parse_speed(text)
 
 
@@ -219,6 +224,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="force a scenario pack; repeat to mix packs across agents",
     )
     parser.add_argument(
+        "--repo",
+        nargs="?",
+        const=Path(),
+        type=Path,
+        metavar="PATH",
+        help=(
+            "fake work on a real project (default: the current directory); "
+            "put the task before --repo or use --repo=PATH"
+        ),
+    )
+    parser.add_argument(
         "--pack",
         action="append",
         type=Path,
@@ -252,8 +268,34 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="CMD",
         help="shell command to run after shipping (your real app, cmatrix, ...)",
     )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--play", metavar="APP", help="skip the agents and launch an app")
+    mode.add_argument(
+        "--screensaver",
+        action="store_true",
+        help="cycle shows and their apps until a key is pressed (needs a terminal)",
+    )
+    mode.add_argument(
+        "--new-pack",
+        metavar="NAME",
+        help="write a commented starter pack to ./NAME.toml and exit",
+    )
+    mode.add_argument(
+        "--new-app",
+        metavar="NAME",
+        help="write a plugin package for a payoff app to ./NAME/ and exit",
+    )
     parser.add_argument(
-        "--play", metavar="APP", help="skip the agents and launch an app"
+        "--no-receipt",
+        action="store_false",
+        dest="receipt",
+        help="skip the card of totals after shipping",
+    )
+    parser.add_argument(
+        "--record",
+        type=Path,
+        metavar="FILE.cast",
+        help="record the run as an asciinema cast (play it with asciinema play)",
     )
     parser.add_argument(
         "--policy",
@@ -300,6 +342,21 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="never converge: the agents keep finding more to do",
     )
+    parser.add_argument(
+        "--manager",
+        action="store_true",
+        help=(
+            "manager mode: permission prompts wait for you (keys 1-3) and "
+            "block their agent, your manager pings you (keys 1-4), and the "
+            "receipt rates you"
+        ),
+    )
+    parser.add_argument(
+        "--budget",
+        type=_parse_budget,
+        metavar="DOLLARS",
+        help="lay agents off one by one once the imaginary bill passes DOLLARS",
+    )
     parser.add_argument("--lead-model", default="maestro", help="name for lead agents")
     parser.add_argument(
         "--intern-model", default="intern", help="name for swarm agents"
@@ -317,23 +374,6 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def fit_agents(width: int, height: int, *, has_interns: bool) -> int:
-    """Choose how many lead agents fill a terminal without cramping.
-
-    Args:
-        width: Terminal columns.
-        height: Terminal rows.
-        has_interns: Whether the intern strip takes up rows.
-
-    Returns:
-        Between 2 and 12 agents.
-    """
-    columns = max(1, width // PANEL_MIN_WIDTH)
-    usable = height - _CHROME_ROWS - (_SWARM_ROWS if has_interns else 0)
-    rows = max(1, usable // (PANEL_MIN_HEIGHT + 2))
-    return max(2, min(_MAX_AGENTS, columns * rows))
-
-
 def main(argv: list[str] | None = None) -> int:
     """Run ``larp``.
 
@@ -345,7 +385,100 @@ def main(argv: list[str] | None = None) -> int:
     """
     parser = build_parser()
     args = parser.parse_args(argv)
-    console = Console()
+    if args.screensaver:
+        _refuse_ignored_flags(parser, args)
+    if args.new_pack is not None or args.new_app is not None:
+        _refuse_flags_a_scaffold_ignores(parser, args)
+    recorder = None if args.record is None else Recorder(args.record)
+    console = Console() if recorder is None else recorder.make_console()
+    try:
+        code = _run(parser, args, console)
+    finally:
+        if recorder is not None:
+            recorder.close()
+    if recorder is not None and recorder.has_failed:
+        name = escape(str(args.record))
+        _print_unwrapped(
+            console,
+            f"[yellow]warning: stopped recording to {name}: it could not be written[/]",
+        )
+    return code
+
+
+def _refuse_ignored_flags(
+    parser: argparse.ArgumentParser, args: argparse.Namespace
+) -> None:
+    given = {
+        "a task": bool(args.task),
+        "--then": args.then is not None,
+        "--app": args.app is not None,
+        "--repo": args.repo is not None,
+        "--grid": args.grid is not None,
+        "--auto": args.auto is not None,
+        "--forever": args.forever,
+        "--manager": args.manager,
+        "--budget": args.budget is not None,
+        "--no-receipt": not args.receipt,
+        "--record": args.record is not None,
+    }
+    ignored = [name for name, is_given in given.items() if is_given]
+    if ignored:
+        parser.error(f"--screensaver can't be combined with {', '.join(ignored)}")
+
+
+_SCAFFOLD_IGNORED = (
+    ("--list", "list"),
+    ("--record", "record"),
+    ("-s", "scenario"),
+    ("--pack", "pack"),
+    ("--repo", "repo"),
+    ("--app", "app"),
+    ("--then", "then"),
+    ("--flag", "flags"),
+    ("--auto", "auto"),
+    ("--grid", "grid"),
+    ("--agents", "agents"),
+    ("--interns", "interns"),
+    ("--no-receipt", "receipt"),
+    ("--policy", "policy"),
+    ("--speed", "speed"),
+    ("--length", "length"),
+    ("--forever", "forever"),
+    ("--manager", "manager"),
+    ("--budget", "budget"),
+    ("--lead-model", "lead_model"),
+    ("--intern-model", "intern_model"),
+    ("--seed", "seed"),
+)
+
+
+def _refuse_flags_a_scaffold_ignores(
+    parser: argparse.ArgumentParser, args: argparse.Namespace
+) -> None:
+    flag = "--new-pack" if args.new_pack is not None else "--new-app"
+    ignored = ["a task"] if args.task else []
+    ignored.extend(
+        option
+        for option, dest in _SCAFFOLD_IGNORED
+        if getattr(args, dest) != parser.get_default(dest)
+    )
+    if ignored:
+        parser.error(f"{flag} can't be combined with {', '.join(ignored)}")
+
+
+def _start_cast(console: Console, title: str, keep_out: Path | None = None) -> bool:
+    problem = begin_recording(console, title, keep_out=keep_out)
+    if problem is None:
+        return True
+    _print_unwrapped(console, problem)
+    return False
+
+
+def _run(  # noqa: PLR0911 - one early exit per kind of bad input, then the run
+    parser: argparse.ArgumentParser, args: argparse.Namespace, console: Console
+) -> int:
+    if args.new_pack is not None or args.new_app is not None:
+        return _run_scaffold(args, console)
     try:
         check_ending(dict(args.flags))
     except LarpError as err:
@@ -356,12 +489,14 @@ def main(argv: list[str] | None = None) -> int:
     stages = stage_registry(on_error=warnings.plugin(STAGE_ENTRY_POINT_GROUP))
     widgets = widget_registry(on_error=warnings.plugin(WIDGET_ENTRY_POINT_GROUP))
     try:
-        packs = _collect_packs(args.pack or [], warnings)
+        packs, loaded = _collect_packs(args.pack or [], warnings)
     except LarpError as err:
         _print_unwrapped(console, f"[red]{escape(str(err))}[/]")
         return _BAD_PACK
     registry = policy_registry(on_error=warnings.plugin(POLICY_ENTRY_POINT_GROUP))
     if args.list:
+        if not _start_cast(console, "larp: list"):
+            return _BAD_FLAG
         _print_list(console, apps, packs, registry)
         return 0
     args.policy_factory = _check_policy(parser, registry, args.policy)
@@ -369,6 +504,8 @@ def main(argv: list[str] | None = None) -> int:
     if auto is None and not is_interactive():
         auto = _NON_INTERACTIVE_AUTO
     try:
+        if args.screensaver:
+            return _run_screensaver(args, console, warnings, packs, loaded)
         if args.play:
             return _run_play(args, console, apps, auto, warnings)
         return _run_show(
@@ -381,6 +518,20 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         console.print("\n[dim]ctrl-c. the agents will remember this.[/]")
         return _INTERRUPTED
+
+
+def _run_scaffold(args: argparse.Namespace, console: Console) -> int:
+    try:
+        if args.new_pack is not None:
+            written = [write_pack(args.new_pack, Path.cwd())]
+        else:
+            written = write_app(args.new_app, Path.cwd())
+    except ScaffoldError as err:
+        _print_unwrapped(console, f"[red]{escape(str(err))}[/]")
+        return _BAD_FLAG
+    for path in written:
+        _print_unwrapped(console, f"wrote {escape(str(path))}")
+    return 0
 
 
 def _play_flow(
@@ -398,6 +549,51 @@ def _play_flow(
         warnings.repeat()
 
 
+def _run_screensaver(
+    args: argparse.Namespace,
+    console: Console,
+    warnings: _Warnings,
+    packs: Mapping[str, Scenario],
+    loaded: list[str],
+) -> int:
+    if not (is_interactive() and console.is_terminal):
+        _print_unwrapped(console, "[red]--screensaver needs a terminal[/]")
+        return _BAD_FLAG
+    rng = random.Random(args.seed)
+    try:
+        if args.scenario:
+            pool = [
+                pick_scenario(None, key, rng, scenarios=packs) for key in args.scenario
+            ]
+        else:
+            named = {
+                key: scenario
+                for key, scenario in SCENARIOS.items()
+                if not scenario.abstract
+            }
+            named.update({key: packs[key] for key in loaded if not packs[key].abstract})
+            pool = list(named.values())
+    except LarpError as err:
+        _print_unwrapped(console, f"[red]{escape(str(err))}[/]")
+        return _BAD_PACK
+    try:
+        return run_screensaver(
+            console,
+            rng,
+            speed=args.speed,
+            length=args.length,
+            scenarios=pool,
+            agents=args.agents,
+            interns=max(0, args.interns),
+            lead_model=args.lead_model,
+            intern_model=args.intern_model,
+            flags=dict(args.flags),
+            policy=args.policy_factory,
+        )
+    finally:
+        warnings.repeat()
+
+
 def _run_play(
     args: argparse.Namespace,
     console: Console,
@@ -410,9 +606,12 @@ def _run_play(
         console.print(_describe_bad_app(args.play, apps, matches))
         return _UNKNOWN_APP
     app = matches[0]
+    task = " ".join(args.task) or "the thing"
+    if not _start_cast(console, f"larp: {task}"):
+        return _BAD_FLAG
     session = Session(
         console=console,
-        task=" ".join(args.task) or "the thing",
+        task=task,
         sim=None,
         rng=random.Random(args.seed),
         app=app,
@@ -432,8 +631,21 @@ def _run_show(
 ) -> int:
     rng = random.Random(args.seed)
     given_task = " ".join(args.task) or None
+    flags = dict(args.flags)
     try:
-        if args.scenario:
+        if args.repo is not None:
+            probe = probe_repo(args.repo)
+            scenario = repo_scenario(probe)
+            scenarios = [
+                scenario if given_task is None else replace(scenario, task=given_task),
+                *(
+                    pick_scenario(given_task, key, rng, scenarios=packs)
+                    for key in args.scenario or ()
+                ),
+            ]
+            if probe.branch is not None:
+                flags = {"branch": probe.branch, **flags}
+        elif args.scenario:
             scenarios = [
                 pick_scenario(given_task, key, rng, scenarios=packs)
                 for key in args.scenario
@@ -466,9 +678,13 @@ def _run_show(
         policy=args.policy_factory,
         mode=RunMode.ENDLESS if args.forever else RunMode.CONVERGE,
         length=args.length,
+        manager=args.manager,
+        budget=args.budget,
     )
     try:
         sim = Sim(scenarios, settings, rng)
+        if not _start_cast(console, f"larp: {sim.task}", args.repo):
+            return _BAD_FLAG
         session = Session(
             console=console,
             task=sim.task,
@@ -478,11 +694,12 @@ def _run_show(
             then=args.then,
             auto=auto,
             grid=grid,
-            flags=dict(args.flags),
+            flags=flags,
             pinned=frozenset(dict(args.flags)),
             apps=plugins.apps,
             widgets=plugins.widgets,
             on_error=plugins.warn,
+            receipt=args.receipt,
         )
         return _play_flow(session, FLOW, plugins.stages, plugins.warnings)
     except LarpError as err:
@@ -500,13 +717,17 @@ def _print_unwrapped(console: Console, markup: str) -> None:
     console.print(markup, soft_wrap=True)
 
 
-def _collect_packs(files: list[Path], warnings: _Warnings) -> dict[str, Scenario]:
+def _collect_packs(
+    files: list[Path], warnings: _Warnings
+) -> tuple[dict[str, Scenario], list[str]]:
     packs = {**TOOLCHAINS, **SCENARIOS}
     packs.update(discover_scenarios(default_pack_dirs(), on_error=warnings.pack))
+    loaded: list[str] = []
     for file in files:
         scenario = load_scenario(file, packs=packs)
         packs[scenario.key] = scenario
-    return packs
+        loaded.append(scenario.key)
+    return packs, loaded
 
 
 def _print_list(

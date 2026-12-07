@@ -1,0 +1,14 @@
+[project]
+name = "hello"
+version = "0.1.0"
+description = "A payoff app for agentic-larp."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["agentic-larp>=0.1"]
+
+[project.entry-points."agentic_larp.apps"]
+hello = "hello:APP"
+
+[build-system]
+requires = ["uv_build>=0.13.4,<0.14"]
+build-backend = "uv_build"

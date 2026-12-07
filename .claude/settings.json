@@ -23,6 +23,7 @@
       "Bash(git add *)",
       "Bash(git commit *)",
       "Bash(git switch *)",
+      "Bash(git merge *)",
       "Bash(git branch *)",
       "Bash(git fetch *)",
       "Bash(git pull --ff-only *)",
@@ -35,7 +36,6 @@
       "Bash(git push *)",
       "Bash(git tag *)",
       "Bash(git reset *)",
-      "Bash(git merge *)",
       "Bash(gh pr create *)",
       "Bash(gh pr merge *)",
       "Bash(uv publish *)"

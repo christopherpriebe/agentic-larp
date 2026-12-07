@@ -23,16 +23,17 @@ with an explicit `__all__`:
 | Module | For |
 | --- | --- |
 | `agentic_larp.cli` | `main`, `build_parser`, `fit_agents`: the `larp` command |
-| `agentic_larp.sim` | `Sim`, `SwarmSettings`, `AgentView`, `InternView`, `Todo`, `RunMode`, `LogLine`: the fake swarm |
+| `agentic_larp.sim` | `Sim`, `SwarmSettings`, `AgentView`, `InternView`, `PermissionPrompt`, `ManagerPing`, `Todo`, `RunMode`, `LogLine`: the fake swarm |
 | `agentic_larp.questions` | `Question` and `Option`, what agents ask and how you answer |
 | `agentic_larp.events` | `Event` classes and the `EventBus` a sim publishes on |
-| `agentic_larp.stages` | `Session`, `Stage`, `run_flow`, `stage_registry`, `END`, `ABANDON` and the built-in stages; a `ScreenStage` has `on_escape` (escape on an empty prompt) and `on_quit` (a quit word or escape) hooks, which abandon the run by default |
+| `agentic_larp.stages` | `Session`, `Stage`, `run_flow`, `run_screensaver`, `stage_registry`, `END`, `ABANDON` and the built-in stages; a `ScreenStage` has `on_escape` (escape on an empty prompt) and `on_quit` (a quit word or escape) hooks, which abandon the run by default |
 | `agentic_larp.widgets` | `Wall`, `Widget`, `PanelWidget`, the built-in widgets, `widget_registry` |
 | `agentic_larp.packs` | `Scenario`, `Grammar`, pack loading, discovery and scenario picking |
 | `agentic_larp.policies` | choice policies and `policy_registry` |
 | `agentic_larp.apps` | `App`, `AppContext`, `Screen`, `run_loop`, `app_registry`, `discover_apps` |
 | `agentic_larp.meltdown` | build and play your app's own meltdown |
 | `agentic_larp.keys` | `Keys`, `KeySource`, `parse_keys`, `is_interactive` |
+| `agentic_larp.repo` | `RepoProbe`, `probe_repo`, `repo_scenario`: read a real project without touching it and fake a pack from it (`larp --repo`) |
 | `agentic_larp.plugins` | `load_registry`, the one loader behind every entry-point group |
 
 ## Stable surface
@@ -42,18 +43,31 @@ Plugins can rely on these; everything else may change between releases.
 - `AgentView` (what events and panel widgets receive): `name`, `area`,
   `files`, `is_done`, `verb`, `finish_at`, `tokens`, `calls`, `todos_done`,
   `todos`, `log` (a collection; use `list(agent.log)[-n:]` for the last
-  lines), `last_active`, `scenario_key`. It is read-only for type
-  checkers only.
+  lines), `last_active`, `scenario_key`, `context_left` (fraction of its context
+  window still free), `is_compacting`, `permission` (the open
+  `PermissionPrompt` or `None`), `is_laid_off` (laid off for going over budget;
+  such an agent also reports `is_done`). It is read-only for type checkers only.
+- `ManagerPing` (a frozen dataclass): `text`, `level` (0 for the first ask, up
+  by one each time it goes unanswered) and `asked_at` (`Sim.now` when first
+  asked; an escalation keeps it).
+- `PermissionPrompt` (a frozen dataclass): `tool`, `argument`, `options` (three
+  answers) and `cursor` (index of the highlighted option).
 - `InternView` (an intern in the bottom strip): `name`, `task`, `is_done`,
   `frozen_elapsed`. Read-only for type checkers only.
 - `SwarmSettings`: `agents`, `interns`, `activity`, `lead_model`,
-  `intern_model`, `policy`, `mode`, `length`, and `log_length` (lines each panel
-  log keeps, default 120; `None` keeps every line).
+  `intern_model`, `policy`, `mode`, `length`, `log_length` (lines each panel
+  log keeps, default 120; `None` keeps every line), `manager` (manager mode,
+  default off) and `budget` (dollars after which agents are laid off, default
+  `None`; must be finite and above 0).
 - `Sim`: `agents`, `interns`, `reports`, `now`, `task`, `orchestrator`,
   `intern_model`, `events`, `open_question`, `run_time`, `total_tokens`,
-  `total_calls`, `cost`, `running`, `is_all_done`, `is_converged`, `length`,
-  `scenarios`, `elapsed`, `ask`, `answer`, `report`, `ship`, `start_ship`,
-  `spawn_agent`.
+  `total_calls`, `cost`, `lines_added`, `lines_removed`, `compactions`,
+  `running`, `is_all_done`, `is_converged`, `length`, `scenarios`, `elapsed`, `ask`, `answer`, `report`, `ship`, `start_ship`,
+  `spawn_agent`, and for manager mode `is_manager`, `budget`, `pings` (always
+  empty outside manager mode), `score` (the 10x rating, 0 to 10),
+  `waiting_for_permission()` (agents with an open prompt, oldest first),
+  `approve(agent, choice)` (0 yes, 1 yes and don't ask again, 2 no) and
+  `answer_ping(index)`; both raise `LarpError` on bad input.
 - `Wall`: `sim`, `console`, `mode`, `mode_since`, `buffer`, `question_cursor`.
 
 ## Events
@@ -72,7 +86,7 @@ unsubscribe = sim.events.subscribe(TodoDone, lambda event: print(event.todo.text
 | Event | Fields | When |
 | --- | --- | --- |
 | `AgentSpawned` | `agent` | an agent is spawned after the sim is created (the starting agents are already in `sim.agents`) |
-| `LineShown` | `agent`, `line` | a line enters an agent's log |
+| `LineShown` | `agent`, `line` | a line enters an agent's log; `line.kind` is `"tool"`, `"diff"`, `"result"`, `"quip"`, `"note"` (a dim `✻` status such as the compaction notice), or `"done"` |
 | `TodoDone` | `agent`, `todo` | an agent completes a todo |
 | `ScopeCreep` | `agent`, `added` | an agent finds more todos |
 | `AgentFinished` | `agent`, `final` | an agent wraps up |
@@ -80,11 +94,12 @@ unsubscribe = sim.events.subscribe(TodoDone, lambda event: print(event.todo.text
 | `ShipStarted` | | shipping starts, once: on the first `ship()` (the rush) or when the ready stage ships after convergence (`sim.start_ship()`) |
 | `QuestionAsked` | `agent`, `question` | an agent pauses to ask a question (`sim.ask(agent, question)`) |
 | `QuestionAnswered` | `agent`, `question`, `option` | the question is answered (`sim.answer(index)`) and the agent resumes |
+| `AgentLaidOff` | `agent` | the swarm went over `budget` and an agent was laid off; it has already stopped and its severance note is its last log line; `is_done` and `is_laid_off` are true, but `AgentFinished` is not published |
 | `Report` | `who`, `text` | a line for the report feed (`sim.report(who, text)`) |
 
 ## Widgets
 
-The wall has five regions: `header`, `swarm`, `question` (height 0 unless a question is open; read `wall.sim.open_question` and `wall.question_cursor`), `footer` and `panel` (one per
+The wall has six regions: `header`, `swarm`, `question` (height 0 unless a question is open; read `wall.sim.open_question` and `wall.question_cursor`), `manager` (`ManagerWidget`: your manager's numbered pings; height 0 unless `wall.sim.is_manager`), `footer` (two rows: the prompt and the status line) and `panel` (one per
 agent). A full-width region is a `Widget`, with `height(width, available) ->
 int` (rows wanted; 0 hides it) and `render(width)`. The `panel` region is a
 `PanelWidget`, with `render(agent)` (an `AgentView`). Each is built once from a factory that
@@ -102,6 +117,16 @@ widget plugin that fails to load, or is named after an unknown region, prints
 a warning and is skipped, like stage and app plugins.
 
 ## Writing your own app
+
+`larp --new-app NAME` writes a complete plugin package to `./NAME/`: a
+`pyproject.toml` with the entry point, a small screen in `src/NAME/` (the directory under `src/` uses the name with
+dashes turned into underscores) that
+leaves on esc only, like the built-in apps, and honors `--auto`, and a test that plays it in demo mode
+without any helpers. It never writes into a directory that exists. The result
+for `larp --new-app hello` is checked in as
+[`examples/hello`](../examples/hello), and `uv run nox -s examples` installs it
+offline, runs its tests and checks that `larp --list` shows it. Install yours
+with `uv pip install -e ./NAME`, then `larp --play NAME`.
 
 An app is an `App`: a name, a description and a function that takes an `AppContext`. The usual shape is a screen
 object with `render`, `on_key`, and `tick`, driven by `run_loop`:

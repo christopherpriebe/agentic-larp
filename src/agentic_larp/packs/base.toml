@@ -20,6 +20,8 @@ explore = [
   { text = "#grep_call#", weight = 6 },
   { text = "#search#", weight = 4 },
   { text = "#investigate#", weight = 8 },
+  { text = "#mcp_call#", weight = 2 },
+  { text = "#plan_approved#", weight = 1 },
   { text = "#shell#", weight = 14 },
 ]
 implement = [
@@ -28,6 +30,9 @@ implement = [
   { text = "#fix_loop#", weight = 10 },
   { text = "#red_green#", weight = 6 },
   { text = "#edit_and_commit#", weight = 6 },
+  { text = "#edit_with_hook#", weight = 5 },
+  { text = "#stop_hook#", weight = 2 },
+  { text = "#plan_approved#", weight = 2 },
 ]
 build = "tool: Bash(#build_command#)\nok: #build_result#"
 test = [
@@ -45,9 +50,27 @@ anytime = [
   "tool: Bash(rg #word#)\nnote: Found #count# matches",
   "#read#",
   "#delegate#",
+  { text = "#mcp_call#", weight = 1 },
   "#vcs#",
   "#shell#",
   "#shell#",
+]
+
+# Hooks, plan approvals and MCP calls, as real sessions show them.
+edit_with_hook = "tool: Edit(#file#)\n#diffs#\nnote: #edit_note#\nnote: PostToolUse:Edit [#format_hook_command#] completed successfully"
+# Toolchains replace this with their own formatter.
+format_hook_command = ["pre-commit run --files #file#", "make fmt"]
+stop_hook = "say: Stop hook feedback:\nfail: [#test_command#]: #few# failed\ntool: Bash(#test_command#)\nok: #result#"
+plan_approved = [
+  "say: User approved Claude's plan:\nnote: 1. #todo#\nnote: 2. #todo#",
+  "say: User approved Claude's plan:\nnote: 1. #todo#\nnote: 2. #todo#\nnote: 3. #todo#",
+  "say: User approved Claude's plan:\nnote: 1. #todo#\nnote: 2. #todo#\nnote: 3. #todo#\nnote: 4. #todo#",
+]
+mcp_call = [
+  "tool: mcp__github__create_pull_request(title: \"#commit_subject#\")\nok: https://github.com/acme/#repo#/pull/#pr#",
+  "tool: mcp__github__get_pull_request(pr: #pr#)\nnote: #commit_subject# (open)",
+  "tool: mcp__linear__get_issue(id: ENG-#pr#)\nnote: ENG-#pr#: #area#: #word# breaks on empty input",
+  "tool: mcp__sentry__search_issues(query: \"#area#\")\nnote: #count# unresolved issues matching \"#area#\"",
 ]
 
 edit = "tool: Edit(#file#)\n#diffs#\nnote: #edit_note#"
@@ -113,7 +136,12 @@ write = "tool: Write(#file#)\nnote: Wrote #n# lines\nadd: #code#"
 grep_call = "tool: Grep(#grep#)\nnote: Found #count# matches"
 grep = ["TODO", "FIXME", "#word#", "class #word.camel#", "unsafe", "any", "console.log"]
 search = "tool: WebSearch(how to #word# faster)\nnote: #count# results (read 0)"
-delegate = "tool: Task(#intern#: #word#)\nnote: delegated"
+delegate = [
+  "tool: Task(#intern#: #word#)\nsub: Read(#file#)\nsub: Grep(#grep#)\nsub: Bash(#test_command#)\nmore: #count#",
+  "tool: Task(#intern#: #word#)\nsub: Glob(#area#/*)\nsub: Read(#file#)\nsub: Edit(#file#)\nmore: #count#",
+  "tool: Task(#intern#: #word#)\nsub: Grep(#grep#)\nsub: Read(#file#)\nsub: Edit(#file#)\nsub: Bash(#test_command#)",
+  "tool: Task(#intern#: #word#)\nsub: Read(#file#)\nsub: Edit(#file#)\nmore: #count#",
+]
 
 intern_task = ["#file#", "+ #file#", "edit #file#", "read #file#", "~ #file#"]
 

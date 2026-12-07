@@ -1,6 +1,6 @@
 # Changes here will be overwritten by Copier; do not edit manually.
-_commit: 09281d0
-_src_path: tpl/python-package-template
+_commit: c2ca418
+_src_path: https://github.com/christopherpriebe/python-package-template.git
 author_email: chrisp9090@gmail.com
 author_name: Christopher Priebe
 copyright_year: '2026'

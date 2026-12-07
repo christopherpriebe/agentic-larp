@@ -17,6 +17,11 @@ config directory, then `--pack`. `larp --list` shows them all, and repeating
 Without `-s`, the pack whose `keywords` match the most distinct whole words in
 your task wins (ties go to the earlier pack), and no match means `generic`.
 
+`larp --new-pack zebra` writes a commented starter pack to `./zebra.toml` that
+loads, validates and runs as it is (`larp --pack ./zebra.toml -s zebra`). It
+never overwrites a file, and the name must be lowercase letters, digits and
+single dashes, starting with a letter. Edit it into your own. The full shape:
+
 ```toml
 [pack]
 key = "zebra"                 # required: the name for -s
@@ -57,9 +62,10 @@ An `action` expands to a script with one tagged line per row:
 
 | Tag | Shows |
 | --- | --- |
-| `tool: Name(argument)` | a tool call such as `Edit(face.cpp)` |
+| `tool: Name(argument)` | a tool call such as `Edit(face.cpp)`; a name in the `mcp__server__tool` form renders like Claude Code's MCP calls |
 | `add: code` / `del: code` | a green or red diff line, numbered in order |
 | `ok:` / `fail:` / `note:` | a result line in green, red, or dim |
+| `sub: Name(argument)` / `more: N` | inside a `Task` call, a nested tool call such as `sub: Read(a.ts)` and `N` more hidden ones; the `Done (...)` summary is added for you. `sub:` and `more:` are errors outside a `Task`, `more:` needs a `sub:` before it, and once a `Task` has `sub:` lines only they may follow, until the next `tool:` or `say:` line |
 | `say:` | a line of agent chatter |
 
 ## Questions

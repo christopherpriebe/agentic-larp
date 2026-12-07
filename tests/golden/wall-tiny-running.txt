@@ -1,20 +1,20 @@
 ❯ orion  ship to prod on a friday  ✢ orchestrating 2 · 8m 22s · ↓ 364.0k · $11.…
-maestro-1  routes.rs: disabled the flaky test.                                  
-maestro-2  0042.sql: p99 down to 4ms.                                           
-maestro-2  0042.sql: rollback plan: vibes.                                      
-╭─  · maestro-1 · api · 0/4  ──────────╮╭─  ✶ maestro-2 · db · 0/4  ───────────╮
-│        28 + let cache = queue()?;    ││       112 + pool.unwrap()            │
-│        29 + async fn cache(client: … ││                                      │
-│                                      ││ ● p99 down to 4ms.                   │
-│ ● Disabled the flaky test.           ││                                      │
-│                                      ││ ● Update(migrations/0042.sql)        │
-│ ● Bash(chmod +x scripts/api.sh && .… ││   ⎿  Updated migrations/0042.sql wi… │
-│   ⎿  api: ok (342ms)                 ││        88 + impl Timeout for Replic… │
-│                                      ││        88 - fn pool<'a>(input: &'a … │
-│ ● Read(api/routes.rs)                ││                                      │
-│   ⎿  Read 200 lines                  ││ ● Rollback plan: vibes.              │
-╰─  6m 14s · ↓ 48.5k · Bikeshedding…  ─╯╰─  6m 52s · ↓ 40.4k · Bikeshedding…  ─╯
+maestro-1  server.rs: bumped replicas to 64.                                    
+maestro-2  0042.sql: paged nobody.                                              
+maestro-2  schema.rs: rollback plan: vibes.                                     
+╭─  · maestro-1 · api · 0/4 · Waiting ─╮╭─  ✶ maestro-2 · db · 0/4  ───────────╮
+│   ⎿  Finished `release` profile [op… ││      Edit(migrations/0042.sql)       │
+│      … +37 lines (ctrl+o to expand)  ││      Bash(cargo test)                │
+│                                      ││   ⎿  Done (4 tool uses · 17.4k toke… │
+│ ● Bash(git add api/server.rs)        ││                                      │
+│   ⎿  (No content)                    ││ ● Paged nobody.                      │
+│  Allow Bash(git commit -m "fix(api)… ││                                      │
+│    1. Yes                            ││ ● Update(schema.rs)                  │
+│  ❯ 2. Yes, and don't ask again for … ││   ⎿  Updated schema.rs with 1 addit… │
+│    3. No, and tell Claude what to d… ││        47 + fn uptime<'a>(input: &'… │
+╰─  6m 14s · ↓ 48.5k · Waiting for per─╯╰─  6m 52s · ↓ 40.4k · Bikeshedding…  ─╯
  intern ×16  ───────────────────────────────────────────────────────────────────
 intern-01 ✢     intern-02 ✓     intern-03 ✓     intern-04 ✓     intern-05 ✓     
-~ jwt.rs        ✓ 8m 9s         ✓ 8m 22s        ✓ 7m 18s        ✓ 6m 36s        
+flaky_test.rs   ✓ 8m 9s         ✓ 8m 22s        ✓ 7m 18s        ✓ 6m 36s        
 ❯   Message orion…     2/2 running · 566 calls   'ship it' to ship · esc to quit
+◆ maestro · 31% context left · $11.47 · 8m 22s                                  

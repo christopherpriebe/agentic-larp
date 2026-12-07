@@ -3,6 +3,7 @@ key = "cpp"
 abstract = true
 
 [rules]
+format_hook_command = ["clang-format -i #file#"]
 # Phases: build, test, debug get C++-specific tool output; anytime adds shell odds and ends.
 build = [
   { text = "tool: Bash(#build_command#)\nok: #build_result#", weight = 10 },
